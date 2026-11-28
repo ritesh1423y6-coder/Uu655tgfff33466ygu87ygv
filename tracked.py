@@ -5238,9 +5238,6 @@ async def private_state_handler(client: Client, message: Message):
                 pass
             admin_done_txt = (
                 f"{pe('✅')} <b>Withdrawal Approved</b> by Admin <code>{user_id}</code>\n\n"
-                f"{pe('👤')} <b>User ID:</b> <code>{target_uid}</code>\n"
-                f"{pe('💰')} <b>Amount:</b> ${usd(amt)}\n"
-                f"{pe('🔗')} <b>Link:</b> {html.escape(link)}"
             )
             await _update_all_admin_wd_panels(wd_info, admin_done_txt)
             await send_msg(message.chat.id, f"{pe('✅')} Withdrawal for <code>{target_uid}</code> approved and sent.", reply_to=message.id)
@@ -5270,9 +5267,6 @@ async def private_state_handler(client: Client, message: Message):
                 rej_status = "Rejected (No Refund)"
             admin_rej_txt = (
                 f"{pe('❌')} <b>Withdrawal {rej_status}</b> by Admin <code>{user_id}</code>\n\n"
-                f"{pe('👤')} <b>User ID:</b> <code>{target_uid}</code>\n"
-                f"{pe('💰')} <b>Amount:</b> ${usd(amt)}\n"
-                f"{pe('✏️')} <b>Reason:</b> {html.escape(reason)}"
             )
             await _update_all_admin_wd_panels(wd_info, admin_rej_txt)
             await send_msg(message.chat.id, f"{pe('✅')} Withdrawal for <code>{target_uid}</code> rejected.", reply_to=message.id)
