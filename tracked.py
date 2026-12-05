@@ -1186,7 +1186,7 @@ def build_bj_text(uid: int, sess: dict, hide_dealer: bool = True, outcome_line: 
     text = (
         f"🃏 <b>BLACKJACK — {mention(uid)}</b>\n\n"
         f"{pe('💰')} <b>Bet:</b> {usd(sess['bet'])} {pe('🪙')}\n"
-        f"🤖 <b>Dealer:</b> {d_display}  (<b>{d_val_txt}</b>)\n"
+        f"🤖 <b>Dealers:</b> {d_display}  (<b>{d_val_txt}</b>)\n"
         f"👤 <b>You:</b> {format_bj_cards(p_hand)}  (<b>{p_val}{soft_tag}</b>)"
     )
     if outcome_line:
