@@ -70,7 +70,7 @@ except Exception:
 
 # ================= CONFIGURATION =================
 BOT_TOKEN = "9102679894:AAE3zU6FT7ZbvAMzvIGyXZdGpdUoa1letJQ"
-WEBAPP_BASE_URL = os.environ.get("WEBAPP_BASE_URL", "https://your-app-url.onrender.com").rstrip("/")
+WEBAPP_BASE_URL = os.environ.get("WEBAPP_BASE_URL", "https://uu655tgfff33466ygu87ygv-production.up.railway.app").rstrip("/")
 
 HELPER_BOT_TOKEN_1 = "9018656267:AAGi8Jv4g11t_0qy6E1_paI_SMfWXmtwK90"
 HELPER_BOT_TOKEN_2 = "9202520474:AAEjlEB_KW08g6Y04sKS8UarRDEd45FwW40"
