@@ -70,7 +70,6 @@ except Exception:
     pass
 
 # ================= CONFIGURATION =================
-# Move secrets to environment variables in production and rotate any exposed credentials.
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "9102679894:AAE3zU6FT7ZbvAMzvIGyXZdGpdUoa1letJQ").strip()
 WEBAPP_BASE_URL = os.environ.get("WEBAPP_BASE_URL", "https://uu655tgfff33466ygu87ygv-production-300e19e8.up.railway.app").rstrip("/")
 
@@ -98,8 +97,7 @@ CASINO_NAME = "@Redcube"
 BONUS_COOLDOWN_SECONDS = 4 * 3600  # 4 hours
 BASE_BONUS_COINS = 1500
 EXTRA_REF_COINS = 250
-VERIFY_PROMPT_COOLDOWN = 60  # seconds between auto-verify prompts per user/chat
-PENDING_JOIN_TTL_SECONDS = 3600  # 1 hour
+VERIFY_PROMPT_COOLDOWN = 45  # seconds between auto-verify prompts per user/chat
 
 # ================= HTTP SESSION & GAME STATE =================
 HTTP_SESSION: aiohttp.ClientSession | None = None
@@ -374,6 +372,9 @@ async def answer_cb(cb_id: str, text: str = None, show_alert: bool = True):
 
 
 # ================= INITIALIZATION =================
+loop = asyncio.new_event_loop()
+asyncio.set_event_loop(loop)
+
 app = Client(
     "my_advanc97678e6d_bot",
     api_id=API_ID,
@@ -382,7 +383,7 @@ app = Client(
     sleep_threshold=30
 )
 
-client = AsyncIOMotorClient(MONGO_URI, maxPoolSize=500, minPoolSize=20, serverSelectionTimeoutMS=5000)
+client = AsyncIOMotorClient(MONGO_URI, maxPoolSize=500, minPoolSize=20, serverSelectionTimeoutMS=5000, io_loop=loop)
 db = client["Advanced56BotDB"]
 users_db = db["users"]
 admins_db = db["admins"]
@@ -392,7 +393,11 @@ auth_groups_db = db["authorized_groups"]
 rain_db = db["rain_events"]
 games_db = db["games"]
 giveaways_db = db["giveaways"]
-verify_prompts_db = db["verify_prompts"]
+
+# Dedicated Verification Database
+verify_client = AsyncIOMotorClient(MONGO_URI, maxPoolSize=200, minPoolSize=10, serverSelectionTimeoutMS=5000, io_loop=loop)
+verify_db = verify_client["VerifyUsersDB"]
+verified_users_db = verify_db["verified_users"]
 
 user_states: dict[int, dict] = {}
 active_tickets: dict[int, int] = {}
@@ -409,18 +414,61 @@ ADMIN_CACHE = {"data": [], "time": 0.0}
 CONFIG_CACHE = {"data": None, "time": 0.0}
 
 
-async def ensure_indexes():
+# ================= DEDICATED VERIFY DB + AUTO WEB APP + ALT IP TRACKER =================
+async def load_verified_cache():
     try:
-        await users_db.create_index("user_id", unique=True)
-        await users_db.create_index("last_ip")
-        await activity_db.create_index([("user_id", 1), ("group_id", 1), ("date", 1)])
-        await giveaways_db.create_index("status")
-        await verify_prompts_db.create_index([("user_id", 1), ("status", 1)])
-    except Exception as e:
-        print(f"[ensure_indexes warning]: {e}")
+        docs = await verified_users_db.find({"verified": True}, {"user_id": 1}).to_list(length=None)
+        for d in docs:
+            if d.get("user_id"):
+                ip_verified_cache.add(int(d["user_id"]))
+    except Exception:
+        pass
 
 
-# ================= AUTO WEB APP VERIFICATION & ALT IP TRACKER =================
+async def mark_user_verified_in_db(
+    user_id: int,
+    client_ip: str = "unknown",
+    name: str = "User",
+    prompt_chat_id: int | None = None,
+    prompt_msg_id: int | None = None,
+):
+    ip_verified_cache.add(int(user_id))
+    now_ts = time.time()
+    set_fields = {
+        "user_id": int(user_id),
+        "verified": True,
+        "ip_verified": True,
+        "last_ip": client_ip,
+        "name": name,
+        "verified_at": now_ts,
+        "ip_verified_at": now_ts,
+    }
+    if prompt_chat_id is not None and prompt_msg_id is not None:
+        set_fields["verify_msg_chat_id"] = int(prompt_chat_id)
+        set_fields["verify_msg_message_id"] = int(prompt_msg_id)
+
+    await verified_users_db.update_one(
+        {"user_id": int(user_id)},
+        {
+            "$set": set_fields,
+            "$setOnInsert": {"created_at": now_ts},
+        },
+        upsert=True,
+    )
+    await users_db.update_one(
+        {"user_id": int(user_id)},
+        {
+            "$set": {
+                "ip_verified": True,
+                "last_ip": client_ip,
+                "ip_verified_at": now_ts,
+                "name": name,
+            }
+        },
+        upsert=True,
+    )
+
+
 def get_client_ip(request: web.Request) -> str:
     for header in ("CF-Connecting-IP", "X-Real-IP", "X-Forwarded-For"):
         val = request.headers.get(header)
@@ -474,50 +522,46 @@ def verify_telegram_webapp_init_data(init_data: str, fallback_uid: int | None = 
 async def is_ip_verified(user_id: int) -> bool:
     if not user_id:
         return False
-    if await is_admin(user_id):
+    uid = int(user_id)
+    if uid in ip_verified_cache:
         return True
-    if user_id in ip_verified_cache:
+    if await is_admin(uid):
+        ip_verified_cache.add(uid)
         return True
     try:
-        doc = await users_db.find_one({"user_id": user_id}, {"ip_verified": 1})
-        if bool(doc and doc.get("ip_verified") is True):
-            ip_verified_cache.add(user_id)
+        v_doc = await verified_users_db.find_one({"user_id": uid, "verified": True}, {"user_id": 1})
+        if v_doc:
+            ip_verified_cache.add(uid)
             return True
-        return False
+        doc = await users_db.find_one({"user_id": uid}, {"ip_verified": 1})
+        if doc and doc.get("ip_verified") is True:
+            ip_verified_cache.add(uid)
+            return True
     except Exception:
-        return False
+        pass
+    return False
 
 
-async def set_ip_verified_db(user_id: int, ip_addr: str = "unknown", name: str | None = None, extra_set_on_insert: dict | None = None):
-    ip_verified_cache.add(user_id)
-    set_fields = {
-        "ip_verified": True,
-        "last_ip": ip_addr,
-        "ip_verified_at": time.time(),
-    }
-    if name:
-        set_fields["name"] = name
-        user_names[user_id] = name
-
-    base_insert = {
-        "user_id": user_id, "balance": 0.0, "coin_balance": 0.0,
-        "bio_link": None, "verified": False, "affiliates": [],
-        "fake_affiliates": [], "left_affiliates": [], "lang": "en",
-        "won_draw": False, "ever_joined_group": False, "wagered": 0.0,
-        "coin_wagered": 0.0, "coin_won": 0.0, "daily_coin_wagered": 0.0,
-        "weekly_coin_wagered": 0.0, "last_wager_date": "",
-        "total_deposited": 0.0, "total_withdrawn": 0.0,
-        "last_bonus_claim": 0, "bonus_ref_offset": 0,
-        "weekly_referrals": 0, "bot_banned": False
-    }
-    if extra_set_on_insert:
-        base_insert.update(extra_set_on_insert)
-
-    await users_db.update_one(
-        {"user_id": user_id},
-        {"$set": set_fields, "$setOnInsert": base_insert},
-        upsert=True
-    )
+async def _ensure_bot_identity(client: Client | None = None):
+    global BOT_USERNAME, BOT_ID
+    if BOT_USERNAME and BOT_ID:
+        return
+    if client:
+        try:
+            me = await asyncio.wait_for(client.get_me(), timeout=4)
+            if me:
+                BOT_USERNAME = me.username or BOT_USERNAME
+                BOT_ID = me.id or BOT_ID
+                return
+        except Exception:
+            pass
+    try:
+        me_api = await tg("getMe", retries=0)
+        if me_api:
+            BOT_USERNAME = me_api.get("username") or BOT_USERNAME
+            BOT_ID = int(me_api.get("id") or BOT_ID or 0)
+    except Exception:
+        pass
 
 
 def get_verify_start_link() -> str:
@@ -530,7 +574,7 @@ def get_auto_verify_keyboard(user_id: int, is_group_prompt: bool = False) -> dic
         start_url = get_verify_start_link()
         return {
             "inline_keyboard": [
-                [btn("Verify in Bot", url=start_url, style="success", icon="✅")]
+                [btn("Open Bot DM", url=start_url, style="success", icon="✅")]
             ]
         }
     webapp_url = f"{WEBAPP_BASE_URL}/verify-app?uid={user_id}"
@@ -541,54 +585,18 @@ def get_auto_verify_keyboard(user_id: int, is_group_prompt: bool = False) -> dic
     }
 
 
-async def record_verify_prompt(user_id: int, chat_id: int, message_id: int, is_group_prompt: bool):
-    active_verify_prompt_msg[(chat_id, user_id)] = message_id
-    try:
-        await verify_prompts_db.insert_one({
-            "user_id": user_id,
-            "chat_id": chat_id,
-            "message_id": message_id,
-            "is_group_prompt": bool(is_group_prompt),
-            "status": "pending",
-            "created_at": time.time()
-        })
-    except Exception:
-        pass
-
-
-async def mark_verify_prompts_verified(user_id: int):
-    try:
-        pending_docs = await verify_prompts_db.find({"user_id": user_id, "status": "pending"}).to_list(length=50)
-        for doc in pending_docs:
-            p_chat = doc.get("chat_id")
-            p_mid = doc.get("message_id")
-            if p_chat and p_mid:
-                try:
-                    await tg(
-                        "editMessageText",
-                        retries=0,
-                        chat_id=p_chat,
-                        message_id=p_mid,
-                        text=f"{pe('✅')} <b>Verified</b>\n\nYour account is now verified. You can use all bot commands.",
-                        reply_markup=None,
-                        parse_mode="HTML",
-                        disable_web_page_preview=True
-                    )
-                except Exception:
-                    pass
-                active_verify_prompt_msg.pop((p_chat, user_id), None)
-        await verify_prompts_db.update_many(
-            {"user_id": user_id, "status": "pending"},
-            {"$set": {"status": "verified", "verified_at": time.time()}}
-        )
-    except Exception:
-        pass
-
-
-async def send_auto_verify_prompt(chat_id: int, user_id: int, reply_to: int | None = None, force: bool = False, is_group_prompt: bool = False):
-    if await is_ip_verified(user_id):
+async def send_auto_verify_prompt(
+    chat_id: int,
+    user_id: int,
+    reply_to: int | None = None,
+    force: bool = False,
+    is_group_prompt: bool = False,
+    client: Client | None = None,
+):
+    if not await is_bot_banned(user_id) and await is_ip_verified(user_id):
         return None
 
+    await _ensure_bot_identity(client)
     key = (chat_id, user_id)
     now = time.monotonic()
     last_ts = last_verify_prompt_ts.get(key, 0.0)
@@ -598,30 +606,52 @@ async def send_auto_verify_prompt(chat_id: int, user_id: int, reply_to: int | No
 
     if is_group_prompt:
         text = (
-            f"{pe('🛡')} <b>Account Verification Required</b>\n\n"
-            "You are not verified yet. Please open the bot DM and send /start to verify your account."
+            f"{pe('🛡')} <b>Verification Required</b>\n\n"
+            "You are not verified yet. Please verify first to use bot commands.\n"
+            "Tap the button below to go to the bot DM and start verification."
         )
     else:
         text = (
             f"{pe('🛡')} <b>Account Verification Required</b>\n\n"
-            "Tap <b>Verify</b> below — your account will verify automatically as soon as the Web App opens."
+            "Please verify your account first to use bot commands.\n"
+            "Tap <b>Verify</b> below — your account will verify automatically once the Web App opens."
         )
     markup = get_auto_verify_keyboard(user_id, is_group_prompt=is_group_prompt)
 
     prev_mid = active_verify_prompt_msg.get(key)
     if prev_mid and not force:
         try:
-            res = await tg("editMessageText", retries=0, chat_id=chat_id, message_id=prev_mid, text=text, reply_markup=markup, parse_mode="HTML", disable_web_page_preview=True)
+            res = await tg(
+                "editMessageText",
+                retries=0,
+                chat_id=chat_id,
+                message_id=prev_mid,
+                text=text,
+                reply_markup=markup,
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
             if res and "message_id" in res:
                 msg_owner[(chat_id, res["message_id"])] = user_id
-                await record_verify_prompt(user_id, chat_id, res["message_id"], is_group_prompt)
+                if not is_group_prompt:
+                    await verified_users_db.update_one(
+                        {"user_id": int(user_id)},
+                        {"$set": {"verify_msg_chat_id": int(chat_id), "verify_msg_message_id": int(res["message_id"])}},
+                        upsert=True,
+                    )
                 return res
         except Exception:
             pass
 
     sent = await send_msg(chat_id, text, markup=markup, reply_to=reply_to, owner_id=user_id)
     if sent and "message_id" in sent:
-        await record_verify_prompt(user_id, chat_id, sent["message_id"], is_group_prompt)
+        active_verify_prompt_msg[key] = sent["message_id"]
+        if not is_group_prompt:
+            await verified_users_db.update_one(
+                {"user_id": int(user_id)},
+                {"$set": {"verify_msg_chat_id": int(chat_id), "verify_msg_message_id": int(sent["message_id"])}},
+                upsert=True,
+            )
     return sent
 
 
@@ -636,10 +666,33 @@ async def enforce_auto_verify(client: Client, message: Message) -> bool:
     if await is_ip_verified(uid):
         return True
     if message.chat.type != enums.ChatType.PRIVATE:
-        await send_auto_verify_prompt(message.chat.id, uid, reply_to=message.id, is_group_prompt=True)
+        await send_auto_verify_prompt(message.chat.id, uid, reply_to=message.id, is_group_prompt=True, client=client)
         return False
-    await send_auto_verify_prompt(message.chat.id, uid, reply_to=message.id, is_group_prompt=False)
+    await send_auto_verify_prompt(message.chat.id, uid, reply_to=message.id, is_group_prompt=False, client=client)
     return False
+
+
+# Catch-all command guard so ANY command (known or unknown) in DM or Group prompts unverified users
+@app.on_message(filters.command, group=-10)
+async def any_command_verify_guard(client: Client, message: Message):
+    if not message or not message.from_user or message.from_user.is_bot:
+        return
+    uid = message.from_user.id
+    if await is_bot_banned(uid) or await is_admin(uid) or await is_ip_verified(uid):
+        return
+
+    cmd_first = ""
+    if message.text:
+        cmd_first = message.text.strip().split()[0].lower().split("@")[0]
+
+    if message.chat.type == enums.ChatType.PRIVATE and cmd_first == "/start":
+        return
+
+    if message.chat.type == enums.ChatType.PRIVATE:
+        await send_auto_verify_prompt(message.chat.id, uid, reply_to=message.id, is_group_prompt=False, client=client)
+    else:
+        await send_auto_verify_prompt(message.chat.id, uid, reply_to=message.id, is_group_prompt=True, client=client)
+    message.stop_propagation()
 
 
 async def find_linked_alt_accounts(target_uid: int, u_doc: dict | None = None) -> list[dict]:
@@ -871,11 +924,6 @@ async def check_double_cb(user_id: int, cb_data: str) -> bool:
     if now - last < 0.08:
         return True
     processed_cbs[key] = now
-    if len(processed_cbs) > 5000:
-        cutoff = now - 30
-        stale = [k for k, v in processed_cbs.items() if v < cutoff]
-        for k in stale:
-            processed_cbs.pop(k, None)
     return False
 
 
@@ -990,8 +1038,6 @@ async def get_or_create_user(user_id, user_obj=None):
         user["name"] = name
     if user.get("bot_banned"):
         bot_banned_cache.add(user_id)
-    if user.get("ip_verified") is True:
-        ip_verified_cache.add(user_id)
     user_names[user_id] = user.get("name", "User")
     return user
 
@@ -1607,15 +1653,13 @@ async def credit_direct_affiliate(client: Client, user_id: int, inviter_id: int,
 # ================= DB GAME HELPERS =================
 async def db_open_game(uid: int, game: str, mode: str, stake: float, opponent: int = 0) -> str:
     conf = await get_config()
-    min_bet = float(conf.get("min_bet", 1.0))
+    min_bet = conf.get("min_bet", 1.0)
     if stake < min_bet:
         raise ValueError(f"Minimum bet is {usd(min_bet)} coins")
-    updated = await users_db.find_one_and_update(
-        {"user_id": uid, "coin_balance": {"$gte": stake}},
-        {"$inc": {"coin_balance": -stake}}
-    )
-    if not updated:
+    u = await get_or_create_user(uid)
+    if float(u.get("coin_balance", 0)) < stake:
         raise ValueError("Insufficient coin balance")
+    await users_db.update_one({"user_id": uid}, {"$inc": {"coin_balance": -stake}})
     res = await games_db.insert_one({
         "user_id": uid, "game": game, "mode": mode, "stake": stake,
         "payout": 0.0, "opponent": opponent, "status": "open", "ts": time.time()
@@ -2333,6 +2377,7 @@ async def finish_match(sess: dict, payout_a: float, payout_b: float = 0.0, cashe
     game = sess["game"]
     stake = sess["stake"]
     mode = sess["mode"]
+    target = sess["target"]
     m = sess["match"]
     ua, ub = sess["ua"], sess["ub"]
 
@@ -2383,8 +2428,8 @@ async def finish_match(sess: dict, payout_a: float, payout_b: float = 0.0, cashe
 
     end_text = f"{pe('🌊')} <b>The game has ended</b>\n\n{w_line}\n{l_line}\n<b>Winnings — {usd(win_amt)}</b> {pe('🪙')}"
     end_kb = kb(
-        [("Repeat", f"opp:{game}:{stake}:{mode}:{sess['target']}:{who_tag}", "primary", "🔄"),
-         ("x2 Double", f"opp:{game}:{stake * 2}:{mode}:{sess['target']}:{who_tag}", "success", "🪙")],
+        [("Repeat", f"opp:{game}:{stake}:{mode}:{target}:{who_tag}", "primary", "🔄"),
+         ("x2 Double", f"opp:{game}:{stake * 2}:{mode}:{target}:{who_tag}", "success", "🪙")],
         [("Change mode", f"back_mode:{game}:{stake}", "danger", "❌")]
     )
     if sess.get("prompt_msg_id"):
@@ -2751,7 +2796,7 @@ async def rain_timer_task(chat_id, message_id, event_id, end_time, total_amt, wi
 async def background_verification_check():
     while True:
         try:
-            verified_users = await users_db.find({"verified": True}, {"user_id": 1, "bio_link": 1}).to_list(length=None)
+            verified_users = await users_db.find({"verified": True}).to_list(length=None)
             for u in verified_users:
                 try:
                     chat_info = await asyncio.wait_for(app.get_chat(u["user_id"]), timeout=5)
@@ -2766,8 +2811,6 @@ async def background_verification_check():
                             await send_msg(u["user_id"], msg)
                         except Exception:
                             pass
-                except FloodWait as e:
-                    await asyncio.sleep(min(int(e.value) + 1, 60))
                 except Exception:
                     pass
                 await asyncio.sleep(2)
@@ -2780,15 +2823,6 @@ async def sweeper():
     while True:
         await asyncio.sleep(10)
         now = time.time()
-
-        # Clean stale pending join requests & expired captcha sessions
-        for p_uid, p_info in list(pending_join_requests.items()):
-            if now - float(p_info.get("ts", now)) >= PENDING_JOIN_TTL_SECONDS:
-                pending_join_requests.pop(p_uid, None)
-        for c_key, c_info in list(giveaway_captcha_sessions.items()):
-            if now - float(c_info.get("ts", now)) >= 300:
-                giveaway_captcha_sessions.pop(c_key, None)
-
         for gid, sess in list(matches.items()):
             try:
                 if sess.get("status") == "waiting" and now - sess.get("created_at", now) >= 120:
@@ -2841,14 +2875,16 @@ async def sendverify_cmd(client: Client, message: Message):
         f"{pe('⏳')} <b>Sending verification prompt to unverified users...</b>",
         reply_to=message.id
     )
-    users = await users_db.find({"ip_verified": {"$ne": True}}, {"user_id": 1}).to_list(length=None)
+    users = await users_db.find({}, {"user_id": 1}).to_list(length=None)
     sent_count = 0
     for u in users:
         target_uid = u.get("user_id")
-        if not target_uid or await is_admin(target_uid) or await is_ip_verified(int(target_uid)):
+        if not target_uid or await is_admin(target_uid):
+            continue
+        if not await is_bot_banned(int(target_uid)) and await is_ip_verified(int(target_uid)):
             continue
         try:
-            res = await send_auto_verify_prompt(target_uid, int(target_uid), force=True)
+            res = await send_auto_verify_prompt(int(target_uid), int(target_uid), force=True, client=client)
             if res:
                 sent_count += 1
             await asyncio.sleep(0.08)
@@ -3083,16 +3119,12 @@ async def tip_cmd(client: Client, message: Message):
     if target_id == sender_id:
         return await send_msg(message.chat.id, f"{pe('⚠️')} <b>You cannot tip yourself.</b>", reply_to=message.id)
 
-    await get_or_create_user(sender_id, message.from_user)
-    debited = await users_db.find_one_and_update(
-        {"user_id": sender_id, "coin_balance": {"$gte": amt}},
-        {"$inc": {"coin_balance": -amt}}
-    )
-    if not debited:
-        fresh_sender = await get_or_create_user(sender_id, message.from_user)
-        return await send_msg(message.chat.id, f"{pe('❌')} <b>Insufficient coin balance!</b>\nYou have {usd(float(fresh_sender.get('coin_balance', 0.0)))} coins.", reply_to=message.id)
+    sender_doc = await get_or_create_user(sender_id, message.from_user)
+    if float(sender_doc.get("coin_balance", 0.0)) < amt:
+        return await send_msg(message.chat.id, f"{pe('❌')} <b>Insufficient coin balance!</b>\nYou have {usd(float(sender_doc.get('coin_balance', 0.0)))} coins.", reply_to=message.id)
 
     await get_or_create_user(target_id)
+    await users_db.update_one({"user_id": sender_id}, {"$inc": {"coin_balance": -amt}})
     if not await is_bot_banned(target_id):
         await users_db.update_one({"user_id": target_id}, {"$inc": {"coin_balance": amt}})
 
@@ -3172,14 +3204,11 @@ async def start_cmd(client: Client, message: Message):
 
     start_arg = message.command[1].strip() if len(message.command) > 1 else ""
     if start_arg == "verify":
-        if await is_ip_verified(uid):
-            await send_msg(message.chat.id, f"{pe('✅')} <b>Your account is already verified!</b>", reply_to=message.id)
-            return
-        await send_auto_verify_prompt(message.chat.id, uid, reply_to=message.id, force=True)
+        await send_auto_verify_prompt(message.chat.id, uid, reply_to=message.id, force=True, client=client)
         return
 
     if not await is_bot_banned(uid) and not await is_ip_verified(uid):
-        await send_auto_verify_prompt(message.chat.id, uid, reply_to=message.id, force=True)
+        await send_auto_verify_prompt(message.chat.id, uid, reply_to=message.id, force=True, client=client)
         return
 
     if start_arg:
@@ -3248,7 +3277,7 @@ async def verify_cmd(client: Client, message: Message):
     if await check_double_msg((message.chat.id, message.id)):
         return
     if not await is_bot_banned(message.from_user.id) and not await is_ip_verified(message.from_user.id):
-        await send_auto_verify_prompt(message.chat.id, message.from_user.id, reply_to=message.id, force=True)
+        await send_auto_verify_prompt(message.chat.id, message.from_user.id, reply_to=message.id, force=True, client=client)
         return
     if not await pass_fsub(client, message):
         return
@@ -3651,8 +3680,8 @@ async def reportbot_cmd(client: Client, message: Message):
         return
     total_users = await users_db.count_documents({})
     verified_users = await users_db.count_documents({"verified": True})
-    ip_verified_users = await users_db.count_documents({"ip_verified": True})
-    unverified_users = max(0, total_users - ip_verified_users)
+    ip_verified_users = await verified_users_db.count_documents({"verified": True})
+    unverified_users = max(0, total_users - verified_users)
     active_games_db = await games_db.count_documents({"status": "open"})
     active_mem_games = len(matches) + len(bj_sessions)
     active_games = max(active_games_db, active_mem_games)
@@ -3753,13 +3782,7 @@ async def givewayref_cmd(client: Client, message: Message):
         return await send_msg(message.chat.id, "No active giveaways", reply_to=message.id)
 
     gw_id = active_gw["_id"]
-    if not BOT_USERNAME:
-        try:
-            me = await client.get_me()
-            if me and me.username:
-                globals()["BOT_USERNAME"] = me.username
-        except Exception:
-            pass
+    await _ensure_bot_identity(client)
     aff_link = get_giveaway_join_link(gw_id, aff_name=aff_name)
 
     await giveaways_db.update_one(
@@ -3901,16 +3924,13 @@ async def bj_cmd(client: Client, message: Message):
         return await send_msg(chat_id, f"{pe('❌')} <b>Invalid amount.</b>", reply_to=message.id)
     if stake < min_bet:
         return await send_msg(chat_id, f"{pe('⚠️')} <b>Minimum bet is {usd(min_bet)}</b>", reply_to=message.id)
+    if stake > bal:
+        return await send_msg(chat_id, f"{pe('⚠️')} <b>Insufficient coin balance.</b>\n{pe('💼')} Current: {usd(bal)} {pe('🪙')}", reply_to=message.id)
 
     async with bj_lock:
         if uid in bj_sessions or uid in busy or uid in user_match:
             return await send_msg(chat_id, f"{pe('⚠️')} <b>Finish your active game first!</b>", reply_to=message.id)
-        debited = await users_db.find_one_and_update(
-            {"user_id": uid, "coin_balance": {"$gte": stake}},
-            {"$inc": {"coin_balance": -stake}}
-        )
-        if not debited:
-            return await send_msg(chat_id, f"{pe('⚠️')} <b>Insufficient coin balance.</b>\n{pe('💼')} Current: {usd(bal)} {pe('🪙')}", reply_to=message.id)
+        await users_db.update_one({"user_id": uid}, {"$inc": {"coin_balance": -stake}})
         deck = [(r, s) for s in BJ_SUITS for r in BJ_RANKS]
         random.shuffle(deck)
         p_hand = [draw_bj_card(deck), draw_bj_card(deck)]
@@ -4242,15 +4262,12 @@ async def rain_cmd(client: Client, message: Message):
             duration_secs = float(time_str) * 60
 
         uid = message.from_user.id
-        await get_or_create_user(uid, message.from_user)
-        debited = await users_db.find_one_and_update(
-            {"user_id": uid, "balance": {"$gte": total_amount}},
-            {"$inc": {"balance": -total_amount}}
-        )
-        if not debited:
-            u_doc = await get_or_create_user(uid, message.from_user)
-            bal = float(u_doc.get("balance", 0.0))
+        u_doc = await get_or_create_user(uid, message.from_user)
+        bal = float(u_doc.get("balance", 0.0))
+        if bal < total_amount:
             return await send_msg(message.chat.id, f"{pe('❌')} <b>Insufficient balance</b> to start rain of {usd(total_amount)}. Real balance {usd(bal)}.", reply_to=message.id)
+
+        await users_db.update_one({"user_id": uid}, {"$inc": {"balance": -total_amount}})
 
         end_time = time.time() + duration_secs
         event_id = str(random.randint(100000, 999999))
@@ -4501,32 +4518,29 @@ async def redraw_cmd(client: Client, message: Message):
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     credited_count = 0
     for wid in winner_ids:
+        await users_db.update_one({"user_id": wid}, {"$set": {"won_draw": True}})
         if await is_bot_banned(wid):
             continue
-        await users_db.update_one({"user_id": wid}, {"$set": {"won_draw": True}, "$inc": {"balance": win_amt}})
+        await users_db.update_one({"user_id": wid}, {"$inc": {"balance": float(win_amt)}})
         credited_count += 1
         try:
-            await send_msg(wid, f"{pe('🎉')} <b>Congratulations!</b> You won ${win_amt} in the daily draw! Added to your real balance.")
+            await send_msg(wid, f"{pe('🎉')} <b>Congratulations!</b> You won ${win_amt} in today's draw!")
         except Exception:
             pass
-    await config_db.update_one({"_id": "latest_draw"}, {"$set": {"time": now, "total": len(users), "winners": winner_ids, "amount": win_amt}}, upsert=True)
-    winners_txt = ""
-    for i, w in enumerate(valid_winners, 1):
-        name = await fetch_real_name(w["user_id"], w.get("name"))
-        banned_note = " <i>(No reward - Bot Banned)</i>" if await is_bot_banned(w["user_id"]) else ""
-        winners_txt += f"{i}. {html.escape(name)}{banned_note}\n"
-    await send_msg(message.chat.id, f"{pe('✅')} Draw completed! {credited_count} winners rewarded.\n\n<b>Winners:</b>\n{winners_txt}", reply_to=message.id)
+
+    await config_db.update_one({"_id": "latest_draw"}, {"$set": {"time": now, "total": await users_db.count_documents({"verified": True}), "winners": winner_ids, "amount": win_amt}}, upsert=True)
+    await send_msg(message.chat.id, f"{pe('✅')} <b>Draw Completed!</b>\n{len(valid_winners)} strictly active winners selected ({credited_count} rewarded ${win_amt}).", reply_to=message.id)
 
 
 @app.on_message(filters.command("addadmin"))
 async def addadmin_cmd(client: Client, message: Message):
     if not message.from_user or message.from_user.id != OWNER_ID:
-        return await send_msg(message.chat.id, f"{pe('❌')} Only the Bot Owner can add admins.", reply_to=message.id)
+        return
     try:
-        new_id = int(message.command[1])
-        await admins_db.update_one({"user_id": new_id}, {"$set": {"user_id": new_id, "added_by": message.from_user.id}}, upsert=True)
+        target = int(message.text.split()[1])
+        await admins_db.update_one({"user_id": target}, {"$set": {"user_id": target}}, upsert=True)
         ADMIN_CACHE["time"] = 0
-        await send_msg(message.chat.id, f"{pe('✅')} User <code>{new_id}</code> added as an admin.", reply_to=message.id)
+        await send_msg(message.chat.id, f"{pe('✅')} Admin <code>{target}</code> added.", reply_to=message.id)
     except Exception:
         await send_msg(message.chat.id, "Usage: /addadmin [user_id]", reply_to=message.id)
 
@@ -4534,14 +4548,14 @@ async def addadmin_cmd(client: Client, message: Message):
 @app.on_message(filters.command("removeadmin"))
 async def removeadmin_cmd(client: Client, message: Message):
     if not message.from_user or message.from_user.id != OWNER_ID:
-        return await send_msg(message.chat.id, f"{pe('❌')} Only the Bot Owner can remove admins.", reply_to=message.id)
+        return
     try:
-        rem_id = int(message.command[1])
-        if rem_id == OWNER_ID:
-            return await send_msg(message.chat.id, "Cannot remove owner.", reply_to=message.id)
-        await admins_db.delete_one({"user_id": rem_id})
+        target = int(message.text.split()[1])
+        if target == OWNER_ID:
+            return
+        await admins_db.delete_one({"user_id": target})
         ADMIN_CACHE["time"] = 0
-        await send_msg(message.chat.id, f"{pe('✅')} User <code>{rem_id}</code> removed from admins.", reply_to=message.id)
+        await send_msg(message.chat.id, f"{pe('✅')} Admin <code>{target}</code> removed.", reply_to=message.id)
     except Exception:
         await send_msg(message.chat.id, "Usage: /removeadmin [user_id]", reply_to=message.id)
 
@@ -4551,7 +4565,7 @@ async def adminlist_cmd(client: Client, message: Message):
     if not message.from_user or not await is_admin(message.from_user.id):
         return
     admins = await admins_db.find().to_list(100)
-    text = f"{pe('🛡')} <b>BOT ADMINS:</b>\n• Owner: <code>{OWNER_ID}</code>\n"
+    text = f"{pe('👑')} <b>Bot Admins:</b>\n• Owner: <code>{OWNER_ID}</code>\n"
     for a in admins:
         if a["user_id"] != OWNER_ID:
             text += f"• Admin: <code>{a['user_id']}</code>\n"
@@ -4564,13 +4578,13 @@ async def setprice_cmd(client: Client, message: Message):
         return
     try:
         parts = message.text.split()
-        req_count = int(parts[1])
-        reward_amt = float(parts[2])
-        await config_db.update_one({"_id": "settings"}, {"$set": {"affiliate_req": req_count, "affiliate_reward": reward_amt}}, upsert=True)
+        req = int(parts[1])
+        reward = float(parts[2])
+        await config_db.update_one({"_id": "settings"}, {"$set": {"affiliate_req": req, "affiliate_reward": reward}}, upsert=True)
         CONFIG_CACHE["time"] = 0
-        await send_msg(message.chat.id, f"{pe('✅')} Referral Rate Updated: <b>${reward_amt}</b> for every <b>{req_count}</b> valid members.", reply_to=message.id)
+        await send_msg(message.chat.id, f"{pe('✅')} Affiliate price updated: ${reward} for every {req} valid members.", reply_to=message.id)
     except Exception:
-        await send_msg(message.chat.id, "Usage: /setprice [members_needed] [reward_amount]\nExample: `/setprice 100 3`", reply_to=message.id)
+        await send_msg(message.chat.id, "Usage: /setprice [members_count] [reward_amount]\nExample: `/setprice 100 3`", reply_to=message.id)
 
 
 @app.on_message(filters.command("togglewithdraw"))
@@ -4581,7 +4595,7 @@ async def togglewithdraw_cmd(client: Client, message: Message):
     new_state = not conf.get("withdrawal_enabled", True)
     await config_db.update_one({"_id": "settings"}, {"$set": {"withdrawal_enabled": new_state}}, upsert=True)
     CONFIG_CACHE["time"] = 0
-    await send_msg(message.chat.id, f"{pe('✏️')} Withdrawals are now <b>{'ENABLED' if new_state else 'DISABLED'}</b>.", reply_to=message.id)
+    await send_msg(message.chat.id, f"{pe('✅')} Withdrawals are now <b>{'ENABLED' if new_state else 'DISABLED'}</b>.", reply_to=message.id)
 
 
 @app.on_message(filters.command("broadcast") & filters.private)
@@ -4589,19 +4603,17 @@ async def broadcast_cmd(client: Client, message: Message):
     if not message.from_user or not await is_admin(message.from_user.id):
         return
     if not message.reply_to_message:
-        return await send_msg(message.chat.id, "Please reply to a message with `/broadcast` to send it to all users.", reply_to=message.id)
+        return await send_msg(message.chat.id, "Reply to a message to broadcast it.", reply_to=message.id)
     users = await users_db.find().to_list(length=None)
-    count = 0
+    sent, failed = 0, 0
     for u in users:
         try:
             await message.reply_to_message.copy(u["user_id"])
-            count += 1
-            await asyncio.sleep(0.05)
-        except FloodWait as e:
-            await asyncio.sleep(min(int(e.value) + 1, 30))
+            sent += 1
         except Exception:
-            pass
-    await send_msg(message.chat.id, f"{pe('✅')} Broadcast sent to <b>{count}</b> users.", reply_to=message.id)
+            failed += 1
+        await asyncio.sleep(0.05)
+    await send_msg(message.chat.id, f"{pe('✅')} Broadcast finished.\nSent: {sent}, Failed: {failed}", reply_to=message.id)
 
 
 @app.on_message(filters.command("check"))
@@ -4627,21 +4639,13 @@ async def check_cmd(client: Client, message: Message):
         return
     try:
         today = str(datetime.date.today())
-        daily_res = await activity_db.aggregate([{"$match": {"user_id": target_id, "date": today}}, {"$group": {"_id": None, "total": {"$sum": "$message_count"}}}]).to_list(1)
-        daily_msgs = daily_res[0]["total"] if daily_res else 0
-        all_res = await activity_db.aggregate([{"$match": {"user_id": target_id}}, {"$group": {"_id": None, "total": {"$sum": "$message_count"}}}]).to_list(1)
-        total_msgs = all_res[0]["total"] if all_res else 0
-        u_doc = await get_or_create_user(target_id)
-        today_str = str(datetime.date.today())
-        daily_wager = float(u_doc.get("daily_coin_wagered", 0.0)) if u_doc.get("last_wager_date") == today_str else 0.0
-        weekly_wager = float(u_doc.get("weekly_coin_wagered", 0.0))
-        total_wager = float(u_doc.get("coin_wagered", 0.0))
-        text = f"{pe('📊')} <b>Activity Check for <a href='tg://user?id={target_id}'>{safe_name}</a> (<code>{target_id}</code>)</b>:\n\n" \
-               f"{pe('💬')} <b>Today Messages:</b> {daily_msgs}\n" \
-               f"{pe('💬')} <b>Total Messages:</b> {total_msgs}\n" \
-               f"{pe('🪙')} <b>Coin Turnover (Today):</b> {usd(daily_wager)}\n" \
-               f"{pe('🪙')} <b>Coin Turnover (Weekly):</b> {usd(weekly_wager)}\n" \
-               f"{pe('🪙')} <b>Coin Turnover (Total):</b> {usd(total_wager)}"
+        week_ago = str(datetime.date.today() - datetime.timedelta(days=7))
+        month_ago = str(datetime.date.today() - datetime.timedelta(days=30))
+        daily_msgs = (await activity_db.aggregate([{"$match": {"user_id": target_id, "date": today}}, {"$group": {"_id": None, "total": {"$sum": "$message_count"}}} ]).to_list(1) or [{"total": 0}])[0]["total"]
+        weekly_msgs = (await activity_db.aggregate([{"$match": {"user_id": target_id, "date": {"$gte": week_ago}}}, {"$group": {"_id": None, "total": {"$sum": "$message_count"}}} ]).to_list(1) or [{"total": 0}])[0]["total"]
+        monthly_msgs = (await activity_db.aggregate([{"$match": {"user_id": target_id, "date": {"$gte": month_ago}}}, {"$group": {"_id": None, "total": {"$sum": "$message_count"}}} ]).to_list(1) or [{"total": 0}])[0]["total"]
+        u_doc = await users_db.find_one({"user_id": target_id})
+        text = f"{pe('📊')} <b>Activity for <a href='tg://user?id={target_id}'>{safe_name}</a></b>:\n\n{pe('📅')} <b>Today:</b> {daily_msgs} msgs\n{pe('📅')} <b>Last 7 Days:</b> {weekly_msgs} msgs\n{pe('📅')} <b>Last 30 Days:</b> {monthly_msgs} msgs\n\n{pe('💰')} <b>Coin Balance:</b> {usd(u_doc.get('coin_balance', 0.0) if u_doc else 0.0)}\n{pe('💵')} <b>Real Balance:</b> {usd(u_doc.get('balance', 0.0) if u_doc else 0.0)}"
         await send_msg(message.chat.id, text, reply_to=message.id)
     except Exception as e:
         await send_msg(message.chat.id, f"{pe('⚠️')} Error: {e}", reply_to=message.id)
@@ -4669,137 +4673,146 @@ async def affiliatecheck_cmd(client: Client, message: Message):
     if not target_id:
         return
     try:
-        u = await get_or_create_user(target_id)
-        affs = u.get("affiliates", [])
-        lefts = u.get("left_affiliates", [])
-        fakes = u.get("fake_affiliates", [])
-        text = f"{pe('📊')} <b>Affiliate Details for <a href='tg://user?id={target_id}'>{safe_name}</a> (<code>{target_id}</code>)</b>:\n\n" \
-               f"{pe('👥')} <b>Real Referrals:</b> {len(affs)}\n" \
-               f"{pe('❌')} <b>Left Referrals:</b> {len(lefts)}\n" \
-               f"{pe('🤖')} <b>Fake Referrals:</b> {len(fakes)}"
+        u_doc = await get_or_create_user(target_id)
+        affs = u_doc.get("affiliates", [])
+        lefts = u_doc.get("left_affiliates", [])
+        fakes = u_doc.get("fake_affiliates", [])
+        text = f"{pe('⛓️')} <b>Affiliate Details for <a href='tg://user?id={target_id}'>{safe_name}</a></b>:\n\n{pe('👥')} <b>Real Invites:</b> {len(affs)}\n{pe('❌')} <b>Left Members:</b> {len(lefts)}\n{pe('🤖')} <b>Fake/Filtered:</b> {len(fakes)}\n\n{pe('💰')} <b>Real Balance:</b> {usd(u_doc.get('balance', 0.0))}"
         await send_msg(message.chat.id, text, reply_to=message.id)
     except Exception as e:
         await send_msg(message.chat.id, f"{pe('⚠️')} Error: {e}", reply_to=message.id)
 
 
-# ================= GENERAL PRIVATE TEXT MESSAGE HANDLER =================
-@app.on_message(filters.text & filters.private & ~filters.command([]))
-async def general_private_text(client: Client, message: Message):
+# ================= DIRECT MESSAGE ROUTER =================
+@app.on_message(filters.private & ~filters.command(["start", "lang", "verify", "affiliate", "draw", "leaderboard", "daily", "weekly", "monthly", "rank", "myrank", "balance", "bal", "support", "withdraw", "close", "help", "adminhelp", "addadmin", "removeadmin", "adminlist", "setprice", "togglewithdraw", "toggleaffiliate", "revokeall", "withdrawupdate", "toggledraw", "drawsettings", "redraw", "broadcast", "check", "report", "reportbot", "coinsreport", "balancereport", "resetamount", "giveaway", "givewayref", "giveawayref", "affiliategiveway", "givewaycheck", "giveawaycheck", "affiliategivewaycheck", "depo", "resetbal", "addreffer", "race", "refferal", "bonus", "tip", "bj", "blackjack", "anonymous", "announumus", "profile", "stats", "botban", "botunban", "unmuteall", "sendverify"]))
+async def dm_router(client: Client, message: Message):
     if not message.from_user:
         return
     user_id = message.from_user.id
-    lang = await get_lang(user_id)
-    txt = message.text.strip()
 
-    # Handle active giveaway math captcha answers first
-    matched_gw_keys = [k for k in giveaway_captcha_sessions.keys() if k[0] == user_id]
-    if matched_gw_keys:
-        matched_gw_keys.sort(key=lambda k: giveaway_captcha_sessions[k]["ts"], reverse=True)
-        c_key = matched_gw_keys[0]
-        c_sess = giveaway_captcha_sessions.pop(c_key)
-        _, gw_id = c_key
-        if time.time() - c_sess["ts"] <= 300:
-            try:
-                user_ans = int(txt.strip())
-            except ValueError:
-                await send_msg(user_id, f"{pe('❌')} <b>Invalid answer!</b> Please send the number only.", reply_to=message.id)
-                return
-            if user_ans == c_sess["ans"]:
-                ok, _ = await complete_giveaway_join(user_id, gw_id, aff_name=c_sess.get("aff_name"))
-                if ok:
-                    await send_msg(user_id, f"{pe('✅')} <b>Captcha passed! You have successfully joined the giveaway.</b>", reply_to=message.id)
-                else:
-                    await send_msg(user_id, f"{pe('❌')} <b>This giveaway has already ended!</b>", reply_to=message.id)
-            else:
-                await send_msg(user_id, f"{pe('❌')} <b>Incorrect answer!</b> Click Join Giveaway again to get a new captcha.", reply_to=message.id)
-            return
-
-    if not await enforce_auto_verify(client, message):
+    if not await is_bot_banned(user_id) and not await is_ip_verified(user_id):
+        await send_auto_verify_prompt(message.chat.id, user_id, reply_to=message.id, client=client)
         return
 
-    # Handle Giveaway Creation Wizard steps for admins
+    for (c_uid, c_gw_id), cap_sess in list(giveaway_captcha_sessions.items()):
+        if c_uid == user_id:
+            if time.time() - cap_sess.get("ts", 0) > 300:
+                giveaway_captcha_sessions.pop((c_uid, c_gw_id), None)
+                continue
+            txt_ans = (message.text or "").strip()
+            if txt_ans == str(cap_sess.get("ans")):
+                giveaway_captcha_sessions.pop((c_uid, c_gw_id), None)
+                ok, res_txt = await complete_giveaway_join(user_id, c_gw_id, aff_name=cap_sess.get("aff_name"))
+                if ok:
+                    await send_msg(message.chat.id, f"{pe('✅')} <b>Captcha passed! You have successfully joined the giveaway.</b>", reply_to=message.id)
+                else:
+                    await send_msg(message.chat.id, f"{pe('❌')} <b>{html.escape(res_txt)}</b>", reply_to=message.id)
+            else:
+                await send_msg(message.chat.id, f"{pe('❌')} <b>Incorrect answer! Try again or click Join Giveaway again.</b>", reply_to=message.id)
+            return
+
     wiz = giveaway_wizard.get(user_id)
     if wiz and wiz.get("step") and await is_admin(user_id):
         step = wiz["step"]
-        data = wiz["data"]
+        gdata = wiz["data"]
+        txt = (message.text or "").strip()
 
         if step == "target_chat":
             if txt.lower() == "default":
-                data["target_chat_id"] = TRACK_GROUP_ID
+                gdata["target_chat_id"] = TRACK_GROUP_ID
             else:
-                if not txt.lstrip("-").isdigit():
-                    await update_giveaway_wizard_msg(user_id, f"{pe('❌')} <b>Invalid Chat ID.</b> Send a numeric chat ID (e.g. <code>-100...</code>) or <code>default</code>.")
+                try:
+                    gdata["target_chat_id"] = int(txt)
+                except ValueError:
+                    await update_giveaway_wizard_msg(user_id, f"{pe('❌')} <b>Invalid group ID!</b> Enter a numeric group ID or type <code>default</code>.")
                     return
-                data["target_chat_id"] = int(txt)
             wiz["step"] = "host"
-            await update_giveaway_wizard_msg(user_id, f"{pe('✏️')} <b>Step 2/6:</b> Enter <b>Host</b> name (e.g. <code>@Redcube</code>):")
+            await update_giveaway_wizard_msg(user_id, f"{pe('👤')} <b>Enter Host Name / Username</b> (e.g., <code>@Redcube</code>):")
             return
 
         if step == "host":
-            data["host"] = txt
+            if not txt:
+                await update_giveaway_wizard_msg(user_id, f"{pe('❌')} <b>Host cannot be empty.</b> Enter host name:")
+                return
+            gdata["host"] = txt
             wiz["step"] = "amount"
-            await update_giveaway_wizard_msg(user_id, f"{pe('✏️')} <b>Step 3/6:</b> Enter <b>Prize Pool / Amount</b> (e.g. <code>5,000 Coins</code> or <code>$10</code>):")
+            await update_giveaway_wizard_msg(user_id, f"{pe('💰')} <b>Enter Giveaway Amount / Prize Pool</b> (e.g., <code>$50</code> or <code>10,000 Coins</code>):")
             return
 
         if step == "amount":
-            data["amount"] = txt
+            if not txt:
+                await update_giveaway_wizard_msg(user_id, f"{pe('❌')} <b>Amount cannot be empty.</b> Enter prize amount:")
+                return
+            gdata["amount"] = txt
             wiz["step"] = "winners"
-            await update_giveaway_wizard_msg(user_id, f"{pe('✏️')} <b>Step 4/6:</b> Enter <b>Number of Winners</b> (e.g. <code>1</code>, <code>3</code>, <code>5</code>):")
+            await update_giveaway_wizard_msg(user_id, f"{pe('🏆')} <b>How many winners?</b> (Enter a number, e.g., <code>1</code>, <code>3</code>, <code>5</code>):")
             return
 
         if step == "winners":
             try:
-                w_num = int(txt)
-                if w_num <= 0:
-                    raise ValueError
+                w_cnt = int(txt)
+                if w_cnt < 1 or w_cnt > 100:
+                    raise ValueError()
             except ValueError:
-                await update_giveaway_wizard_msg(user_id, f"{pe('❌')} <b>Please enter a valid positive integer</b> for number of winners (e.g. <code>1</code> or <code>3</code>).")
+                await update_giveaway_wizard_msg(user_id, f"{pe('❌')} <b>Enter a valid winner count (1–100):</b>")
                 return
-            data["winners_count"] = w_num
+            gdata["winners_count"] = w_cnt
             wiz["step"] = "title"
-            await update_giveaway_wizard_msg(user_id, f"{pe('✏️')} <b>Step 5/6:</b> Enter <b>Giveaway Title</b> (e.g. <code>MEGA COIN GIVEAWAY</code>):")
+            await update_giveaway_wizard_msg(user_id, f"{pe('✏️')} <b>Enter Giveaway Title</b> (e.g., <code>MEGA GIVEAWAY</code>):")
             return
 
         if step == "title":
-            data["title"] = txt
+            if not txt:
+                await update_giveaway_wizard_msg(user_id, f"{pe('❌')} <b>Title cannot be empty.</b> Enter title:")
+                return
+            gdata["title"] = txt
             wiz["step"] = "banner"
-            markup = kb([("Skip Banner", "gw_skip_banner", "primary")])
+            banner_kb = kb([("Skip Banner (Use Default)", "gw_skip_banner", "primary")])
             await update_giveaway_wizard_msg(
                 user_id,
-                f"{pe('🖼')} <b>Step 6/6:</b> Send a <b>Banner Photo</b>, or click <b>Skip Banner</b> to use the group's profile photo automatically.",
-                markup=markup
+                f"{pe('🖼')} <b>Send Giveaway Banner Image</b> (send a photo, or click <b>Skip Banner</b>):",
+                markup=banner_kb
             )
             return
 
         if step == "banner":
-            if txt.lower() == "skip":
-                data["banner_photo_id"] = await _fetch_banner_file_id(client, data.get("target_chat_id", TRACK_GROUP_ID))
+            if message.photo:
+                gdata["banner_photo_id"] = message.photo.file_id
                 wiz["step"] = "force_channel"
-                markup = kb([("No Force Channel", "gw_no_fchan", "primary")])
+                fchan_kb = kb([("Skip Force Channel", "gw_skip_fchan", "primary")])
                 await update_giveaway_wizard_msg(
                     user_id,
-                    f"{pe('📢')} Send <b>Force Join Channel</b> (e.g. <code>@channel</code> or chat ID) where bot is admin, or click <b>No Force Channel</b>.",
-                    markup=markup
+                    f"{pe('📢')} <b>Enter Force-Join Channel username or ID</b> (bot must be admin there), or click <b>Skip Force Channel</b>:",
+                    markup=fchan_kb
                 )
-            else:
-                await update_giveaway_wizard_msg(user_id, f"{pe('⚠️')} Please send a photo or click <b>Skip Banner</b>.")
+                return
+            await update_giveaway_wizard_msg(
+                user_id,
+                f"{pe('⚠️')} <b>Please send a photo</b> or click <b>Skip Banner</b>.",
+                markup=kb([("Skip Banner (Use Default)", "gw_skip_banner", "primary")])
+            )
             return
 
         if step == "force_channel":
-            if txt.lower() in ["none", "no", "skip"]:
-                data["force_channel"] = None
-                wiz["step"] = "conditions"
-                c_txt, c_kb = build_giveaway_wizard_conditions_ui(user_id, data)
-                await update_giveaway_wizard_msg(user_id, c_txt, markup=c_kb)
-                return
             norm_ref = _normalize_chat_ref(txt)
-            ok_adm, label, err_msg = await is_bot_admin_in_chat(client, norm_ref)
-            if not ok_adm:
-                await update_giveaway_wizard_msg(user_id, f"{pe('❌')} {err_msg or 'Bot is not admin in that channel.'}")
+            if not norm_ref:
+                await update_giveaway_wizard_msg(
+                    user_id,
+                    f"{pe('❌')} <b>Invalid channel format!</b> Enter a valid <code>@channel</code> username or numeric ID, or click <b>Skip Force Channel</b>.",
+                    markup=kb([("Skip Force Channel", "gw_skip_fchan", "primary")])
+                )
                 return
-            data["force_channel"] = label
+            ok_adm, label_str, err_msg = await is_bot_admin_in_chat(client, norm_ref)
+            if not ok_adm:
+                await update_giveaway_wizard_msg(
+                    user_id,
+                    f"{pe('❌')} {err_msg or 'Bot is not admin in that channel.'}\n\nSend the channel username/ID again after adding the bot as admin, or click <b>Skip Force Channel</b>.",
+                    markup=kb([("Skip Force Channel", "gw_skip_fchan", "primary")])
+                )
+                return
+            gdata["force_channel"] = label_str
             wiz["step"] = "conditions"
-            c_txt, c_kb = build_giveaway_wizard_conditions_ui(user_id, data)
+            c_txt, c_kb = build_giveaway_wizard_conditions_ui(user_id, gdata)
             await update_giveaway_wizard_msg(user_id, c_txt, markup=c_kb)
             return
 
@@ -4807,474 +4820,471 @@ async def general_private_text(client: Client, message: Message):
             try:
                 m_cnt = int(txt)
                 if m_cnt < 0:
-                    raise ValueError
+                    raise ValueError()
             except ValueError:
-                await update_giveaway_wizard_msg(user_id, f"{pe('❌')} Send a valid number (e.g. <code>0</code> or <code>50</code>).")
+                await update_giveaway_wizard_msg(user_id, f"{pe('❌')} <b>Enter a valid number (0 or more):</b>")
                 return
-            data["min_messages"] = m_cnt
+            gdata["min_messages"] = m_cnt
             wiz["step"] = "conditions"
-            c_txt, c_kb = build_giveaway_wizard_conditions_ui(user_id, data)
+            c_txt, c_kb = build_giveaway_wizard_conditions_ui(user_id, gdata)
             await update_giveaway_wizard_msg(user_id, c_txt, markup=c_kb)
             return
 
         if step == "notes":
-            data["notes"] = "" if txt.lower() == "skip" else txt
+            gdata["notes"] = "" if txt.lower() == "none" else txt
             wiz["step"] = "duration"
             await update_giveaway_wizard_msg(
                 user_id,
-                f"{pe('⏱')} <b>Giveaway Duration:</b> Enter how long the giveaway should run (e.g. <code>10m</code>, <code>2h</code>, <code>1d</code>, or <code>30s</code>):"
+                f"{pe('⏱')} <b>Enter Giveaway Duration</b> (e.g., <code>30m</code>, <code>2h</code>, <code>1d</code>):"
             )
             return
 
         if step == "duration":
             dur_sec = parse_duration_seconds(txt)
-            now = time.time()
-            gw_id = f"gw_{int(now)}_{random.randint(1000, 9999)}"
-            if not BOT_USERNAME:
-                try:
-                    me = await client.get_me()
-                    if me and me.username:
-                        globals()["BOT_USERNAME"] = me.username
-                except Exception:
-                    pass
+            gdata["duration_str"] = txt
+            now_ts = time.time()
+            gw_id = f"gw_{int(now_ts)}_{random.randint(1000, 9999)}"
+            await _ensure_bot_identity(client)
+
+            banner_photo = gdata.get("banner_photo_id")
+            if not banner_photo:
+                banner_photo = await _fetch_banner_file_id(client, gdata.get("target_chat_id", TRACK_GROUP_ID))
+            if not banner_photo and FSUB_CHANNEL:
+                banner_photo = await _fetch_banner_file_id(client, FSUB_CHANNEL)
+
             gw_doc = {
                 "_id": gw_id,
-                "title": data["title"],
-                "amount": data["amount"],
-                "winners_count": max(1, int(data.get("winners_count", 1) or 1)),
-                "host": data["host"],
-                "target_chat_id": data.get("target_chat_id", TRACK_GROUP_ID),
-                "banner_photo_id": data.get("banner_photo_id"),
-                "force_channel": data.get("force_channel"),
-                "force_group": True,
-                "cond_name": bool(data.get("cond_name", False)),
-                "cond_bio": bool(data.get("cond_bio", False)),
-                "cond_premium": bool(data.get("cond_premium", False)),
-                "min_messages": int(data.get("min_messages", 0) or 0),
-                "captcha": bool(data.get("captcha", True)),
-                "notes": data.get("notes", ""),
-                "start_time": now,
-                "end_time": now + dur_sec,
                 "status": "active",
+                "created_by": user_id,
+                "created_at": now_ts,
+                "end_time": now_ts + dur_sec,
+                "target_chat_id": gdata.get("target_chat_id", TRACK_GROUP_ID),
+                "host": gdata.get("host", "@Redcube"),
+                "amount": gdata.get("amount", "$10"),
+                "winners_count": max(1, int(gdata.get("winners_count", 1) or 1)),
+                "title": gdata.get("title", "GIVEAWAY"),
+                "banner_photo_id": banner_photo,
+                "force_channel": gdata.get("force_channel"),
+                "force_group": True,
+                "cond_name": bool(gdata.get("cond_name", False)),
+                "cond_bio": bool(gdata.get("cond_bio", False)),
+                "cond_premium": bool(gdata.get("cond_premium", False)),
+                "min_messages": int(gdata.get("min_messages", 0) or 0),
+                "captcha": bool(gdata.get("captcha", True)),
+                "notes": gdata.get("notes", ""),
                 "participants": [],
-                "affiliates_by_name": {},
-                "affiliate_links": {},
-                "posts": [],
-                "created_by": user_id
+                "posts": []
             }
-            await giveaways_db.insert_one(gw_doc)
 
             post_text = build_giveaway_post_text(gw_doc)
             post_kb = get_giveaway_post_kb(gw_id)
             posts_locs = []
-            target_cid = gw_doc["target_chat_id"]
-            if gw_doc.get("banner_photo_id"):
-                sent_p = await send_photo_msg(target_cid, gw_doc["banner_photo_id"], caption=post_text, markup=post_kb)
-                if sent_p and "message_id" in sent_p:
-                    posts_locs.append({"chat_id": target_cid, "message_id": sent_p["message_id"], "is_photo": True})
-            else:
-                sent_t = await send_msg(target_cid, post_text, markup=post_kb)
-                if sent_t and "message_id" in sent_t:
-                    posts_locs.append({"chat_id": target_cid, "message_id": sent_t["message_id"], "is_photo": False})
+            dest_chat = gw_doc["target_chat_id"]
 
-            await giveaways_db.update_one({"_id": gw_id}, {"$set": {"posts": posts_locs}})
+            if banner_photo:
+                sent_grp = await send_photo_msg(dest_chat, banner_photo, caption=post_text, markup=post_kb)
+                if sent_grp and "message_id" in sent_grp:
+                    is_p = bool(sent_grp.get("photo"))
+                    posts_locs.append({"chat_id": dest_chat, "message_id": sent_grp["message_id"], "is_photo": is_p})
+            else:
+                sent_grp = await send_msg(dest_chat, post_text, markup=post_kb)
+                if sent_grp and "message_id" in sent_grp:
+                    posts_locs.append({"chat_id": dest_chat, "message_id": sent_grp["message_id"], "is_photo": False})
+
+            gw_doc["posts"] = posts_locs
+            await giveaways_db.insert_one(gw_doc)
             start_giveaway_countdown(gw_id)
-            wiz["step"] = None
+            giveaway_wizard.pop(user_id, None)
+
             await update_giveaway_wizard_msg(
                 user_id,
-                f"{pe('✅')} <b>Giveaway Published!</b>\n\n<b>ID:</b> <code>{gw_id}</code>\n<b>Target Chat:</b> <code>{target_cid}</code>",
-                markup=kb([("Back to Giveaway Menu", "gw_back_main", "primary")])
+                f"{pe('✅')} <b>Giveaway Published!</b>\n\nID: <code>{gw_id}</code>\nTitle: <b>{html.escape(gw_doc['title'])}</b>\nDuration: <code>{html.escape(txt)}</code>"
             )
             return
 
     if user_id in active_tickets:
         target_id = active_tickets[user_id]
         try:
-            await send_msg(target_id, f"💬 <b>{html.escape(message.from_user.first_name or 'User')}:</b>\n{html.escape(txt)}")
+            await message.copy(target_id)
         except Exception:
-            await send_msg(user_id, f"{pe('❌')} Failed to deliver message.")
+            pass
         return
 
-    st = user_states.get(user_id)
-    if st:
-        state_name = st.get("state")
-        if state_name == "wait_for_support":
-            del user_states[user_id]
-            tkt_id = f"TKT-{random.randint(10000, 99999)}"
-            pending_tickets[user_id] = {"tkt_id": tkt_id, "reason": txt, "user_name": message.from_user.first_name or "User"}
-            await send_msg(user_id, TR[lang]["sup_sent"].format(tkt=tkt_id), reply_to=message.id)
-            admin_txt = f"{pe('🎟')} <b>NEW SUPPORT TICKET: {tkt_id}</b>\n\n{pe('👤')} <b>User:</b> {html.escape(message.from_user.first_name or 'User')} (<code>{user_id}</code>)\n{pe('✏️')} <b>Issue:</b>\n<blockquote>{html.escape(txt)}</blockquote>"
-            admin_kb = kb([("Accept Ticket", f"tkt_acc_{user_id}", "success", "✅"), ("Reject", f"tkt_rej_{user_id}", "danger", "❌")])
-            admin_ids = await get_all_admin_ids()
-            admin_ticket_msgs[user_id] = []
-            for a_id in admin_ids:
-                try:
-                    sent = await send_msg(a_id, admin_txt, markup=admin_kb, owner_id=a_id)
-                    if sent and "message_id" in sent:
-                        admin_ticket_msgs[user_id].append((a_id, sent["message_id"]))
-                except Exception:
-                    pass
-            return
-
-        elif state_name == "wait_for_address":
-            del user_states[user_id]
-            amount = st["amount"]
-            method = st.get("method", "Redcube Wallet")
-            await get_or_create_user(user_id, message.from_user)
-            debited = await users_db.find_one_and_update(
-                {"user_id": user_id, "balance": {"$gte": amount}},
-                {"$inc": {"balance": -amount}}
-            )
-            if not debited:
-                return await send_msg(user_id, f"{pe('❌')} Insufficient real balance.", reply_to=message.id)
-
-            wd_info = {
-                "amount": amount,
-                "method": method,
-                "address": txt,
-                "user_name": message.from_user.first_name or "User",
-                "admin_msgs": []
-            }
-            pending_withdrawals[user_id] = wd_info
-            await send_msg(user_id, f"{pe('✅')} Withdrawal request of <b>${usd(amount)}</b> via <b>{html.escape(method)}</b> submitted!\nWallet/Details: <code>{html.escape(txt)}</code>\nPlease wait for admin approval.", reply_to=message.id)
-            admin_txt = f"{pe('💸')} <b>WITHDRAWAL REQUEST</b>\n\n{pe('👤')} <b>User:</b> {html.escape(message.from_user.first_name or 'User')} (<code>{user_id}</code>)\n{pe('💰')} <b>Amount:</b> ${usd(amount)}\n{pe('🏦')} <b>Method:</b> {html.escape(method)}\n{pe('📍')} <b>Wallet/Details:</b> <code>{html.escape(txt)}</code>"
-            admin_kb = kb(
-                [("Approve", f"wd_app_{user_id}", "success", "✅"), ("Reject (Refund)", f"wd_rej_ref_{user_id}", "danger", "❌")],
-                [("Reject (No Refund)", f"wd_rej_noref_{user_id}", "danger", "❌")]
-            )
-            admin_ids = await get_all_admin_ids()
-            for a_id in admin_ids:
-                try:
-                    sent = await send_msg(a_id, admin_txt, markup=admin_kb, owner_id=a_id)
-                    if sent and "message_id" in sent:
-                        wd_info["admin_msgs"].append({"chat_id": a_id, "message_id": sent["message_id"]})
-                except Exception:
-                    pass
-            return
-
-        elif state_name == "wait_for_tx_link":
-            target_uid = st["target_uid"]
-            del user_states[user_id]
-            wd_info = pending_withdrawals.pop(target_uid, None)
-            if not wd_info:
-                return await send_msg(user_id, "Request expired or already processed.")
-            amt = wd_info["amount"]
-            await users_db.update_one({"user_id": target_uid}, {"$inc": {"total_withdrawn": amt}})
-            t_lang = await get_lang(target_uid)
-            try:
-                await send_msg(target_uid, TR[t_lang]["wd_app_tx"].format(amount=usd(amt), tx_link=html.escape(txt)), disable_web_page_preview=False)
-            except Exception:
-                pass
-            done_admin_txt = (
-                f"{pe('✅')} <b>WITHDRAWAL APPROVED</b>\n\n"
-                f"{pe('👤')} <b>User:</b> {html.escape(wd_info.get('user_name', 'User'))} (<code>{target_uid}</code>)\n"
-                f"{pe('💰')} <b>Amount:</b> ${usd(amt)}\n"
-                f"{pe('🏦')} <b>Method:</b> {html.escape(wd_info.get('method', 'Redcube Wallet'))}\n"
-                f"{pe('🔗')} <b>Transaction Link:</b> {html.escape(txt)}"
-            )
-            await _update_all_admin_wd_panels(wd_info, done_admin_txt)
-            return
-
-        elif state_name == "wait_for_rej_reason":
-            target_uid = st["target_uid"]
-            refund = st["refund"]
-            del user_states[user_id]
-            wd_info = pending_withdrawals.pop(target_uid, None)
-            if not wd_info:
-                return await send_msg(user_id, "Request expired or already processed.")
-            amt = wd_info["amount"]
-            if refund:
-                await users_db.update_one({"user_id": target_uid}, {"$inc": {"balance": amt}})
-            t_lang = await get_lang(target_uid)
-            msg_template = TR[t_lang]["wd_rej_refund"] if refund else TR[t_lang]["wd_rej_norefund"]
-            try:
-                await send_msg(target_uid, msg_template.format(amount=usd(amt), reason=html.escape(txt)))
-            except Exception:
-                pass
-            rej_admin_txt = (
-                f"{pe('❌')} <b>WITHDRAWAL REJECTED ({'REFUNDED' if refund else 'NO REFUND'})</b>\n\n"
-                f"{pe('👤')} <b>User:</b> {html.escape(wd_info.get('user_name', 'User'))} (<code>{target_uid}</code>)\n"
-                f"{pe('💰')} <b>Amount:</b> ${usd(amt)}\n"
-                f"{pe('✏️')} <b>Reason:</b> {html.escape(txt)}"
-            )
-            await _update_all_admin_wd_panels(wd_info, rej_admin_txt)
-            return
-
-    await send_msg(user_id, TR[lang]["help"], reply_to=message.id)
-
-
-@app.on_message(filters.photo & filters.private)
-async def private_photo_handler(client: Client, message: Message):
-    if not message.from_user:
+    state = user_states.get(user_id)
+    if not state:
         return
-    uid = message.from_user.id
-    wiz = giveaway_wizard.get(uid)
-    if wiz and wiz.get("step") == "banner" and await is_admin(uid) and message.photo:
-        wiz["data"]["banner_photo_id"] = message.photo.file_id
-        wiz["step"] = "force_channel"
-        markup = kb([("No Force Channel", "gw_no_fchan", "primary")])
-        await update_giveaway_wizard_msg(
-            uid,
-            f"{pe('📢')} Send <b>Force Join Channel</b> (e.g. <code>@channel</code> or chat ID) where bot is admin, or click <b>No Force Channel</b>.",
-            markup=markup
+    if state["state"] == "wait_for_support":
+        reason = message.text or "[Media/Attachment]"
+        tkt_num = random.randint(1000, 9999)
+        lang = await get_lang(user_id)
+        pending_tickets[user_id] = {"reason": reason, "tkt_num": tkt_num}
+        del user_states[user_id]
+        await send_msg(message.chat.id, TR[lang]["sup_sent"].format(tkt=tkt_num), reply_to=message.id)
+        u_name = message.from_user.first_name or "User"
+        u_uname = f"@{message.from_user.username}" if message.from_user.username else "N/A"
+        alert_text = f"{pe('🆕')} <b>New Support Ticket #{tkt_num}</b>\n\n{pe('👤')} <b>User:</b> <a href='tg://user?id={user_id}'>{html.escape(u_name)}</a> ({u_uname}, ID: <code>{user_id}</code>)\n{pe('✏️')} <b>Reason:</b>\n{html.escape(reason)}"
+        markup = kb(
+            [("Accept", f"tkt_acc_{user_id}", "success", "✅"), ("Reject", f"tkt_rej_{user_id}", "danger", "❌")]
         )
+        admin_ids = await get_all_admin_ids()
+        sent_list = []
+        for a_id in admin_ids:
+            try:
+                res = await send_msg(a_id, alert_text, markup=markup)
+                if res and "message_id" in res:
+                    sent_list.append((a_id, res["message_id"]))
+            except Exception:
+                pass
+        admin_ticket_msgs[user_id] = sent_list
+
+    elif state["state"] == "wait_for_wallet":
+        wallet = (message.text or "").strip()
+        if not wallet:
+            return await send_msg(message.chat.id, "Please enter a valid wallet address.", reply_to=message.id)
+        amount = state["amount"]
+        method = state["method"]
+        del user_states[user_id]
+        u = await get_or_create_user(user_id, message.from_user)
+        if float(u.get("balance", 0.0)) < amount:
+            return await send_msg(message.chat.id, f"{pe('❌')} Insufficient real balance.", reply_to=message.id)
+
+        await users_db.update_one({"user_id": user_id}, {"$inc": {"balance": -amount, "total_withdrawn": amount}})
+        pending_withdrawals[user_id] = {"amount": amount, "method": method, "wallet": wallet, "admin_msgs": []}
+        await send_msg(message.chat.id, f"{pe('✅')} Withdrawal request for {usd(amount)} via {method} submitted! Please wait for admin approval.", reply_to=message.id)
+        u_name = message.from_user.first_name or "User"
+        u_uname = f"@{message.from_user.username}" if message.from_user.username else "N/A"
+        alert_text = f"{pe('💸')} <b>New Withdrawal Request</b>\n\n{pe('👤')} <b>User:</b> <a href='tg://user?id={user_id}'>{html.escape(u_name)}</a> ({u_uname}, ID: <code>{user_id}</code>)\n{pe('💰')} <b>Amount:</b> {usd(amount)}\n{pe('🏦')} <b>Method:</b> {method}\n{pe('📍')} <b>Address:</b> <code>{html.escape(wallet)}</code>"
+        markup = kb(
+            [("Approve with TX", f"wd_app_tx_{user_id}", "success", "✅"), ("Approve", f"wd_app_{user_id}", "success", "✅")],
+            [("Reject (Refund)", f"wd_rej_ref_{user_id}", "danger", "❌"), ("Reject (No Refund)", f"wd_rej_noref_{user_id}", "danger", "❌")]
+        )
+        admin_ids = await get_all_admin_ids()
+        for a_id in admin_ids:
+            try:
+                res = await send_msg(a_id, alert_text, markup=markup)
+                if res and "message_id" in res:
+                    pending_withdrawals[user_id]["admin_msgs"].append({"chat_id": a_id, "message_id": res["message_id"]})
+            except Exception:
+                pass
+
+    elif state["state"] == "wait_for_tx_link":
+        tx_link = (message.text or "").strip()
+        target_uid = state["target_uid"]
+        del user_states[user_id]
+        wd_info = pending_withdrawals.pop(target_uid, None)
+        if not wd_info:
+            return await send_msg(message.chat.id, f"{pe('⚠️')} Request already handled.", reply_to=message.id)
+        t_lang = await get_lang(target_uid)
+        safe_tx = html.escape(tx_link)
+        await send_msg(target_uid, TR[t_lang]["wd_app_tx"].format(amount=usd(wd_info["amount"]), tx_link=safe_tx), disable_web_page_preview=False)
+        done_admin_text = (
+            f"{pe('✅')} <b>Withdrawal Approved with TX Link</b>\n\n"
+            f"{pe('👤')} <b>User ID:</b> <code>{target_uid}</code>\n"
+            f"{pe('💰')} <b>Amount:</b> {usd(wd_info['amount'])}\n"
+            f"{pe('🔗')} <b>TX Link:</b> {safe_tx}"
+        )
+        await _update_all_admin_wd_panels(wd_info, done_admin_text)
+        await send_msg(message.chat.id, f"{pe('✅')} Approved and sent TX link to user <code>{target_uid}</code>.", reply_to=message.id)
+
+    elif state["state"] == "wait_for_rej_reason":
+        reason = (message.text or "").strip()
+        target_uid = state["target_uid"]
+        refund = state["refund"]
+        del user_states[user_id]
+        wd_info = pending_withdrawals.pop(target_uid, None)
+        if not wd_info:
+            return await send_msg(message.chat.id, f"{pe('⚠️')} Request already handled.", reply_to=message.id)
+        if refund and not await is_bot_banned(target_uid):
+            await users_db.update_one({"user_id": target_uid}, {"$inc": {"balance": wd_info["amount"], "total_withdrawn": -wd_info["amount"]}})
+        t_lang = await get_lang(target_uid)
+        tmpl = TR[t_lang]["wd_rej_refund"] if refund else TR[t_lang]["wd_rej_norefund"]
+        await send_msg(target_uid, tmpl.format(amount=usd(wd_info["amount"]), reason=html.escape(reason)))
+        done_admin_text = (
+            f"{pe('❌')} <b>Withdrawal Rejected ({'Refunded' if refund else 'No Refund'})</b>\n\n"
+            f"{pe('👤')} <b>User ID:</b> <code>{target_uid}</code>\n"
+            f"{pe('💰')} <b>Amount:</b> {usd(wd_info['amount'])}\n"
+            f"{pe('✏️')} <b>Reason:</b> {html.escape(reason)}"
+        )
+        await _update_all_admin_wd_panels(wd_info, done_admin_text)
+        await send_msg(message.chat.id, f"{pe('✅')} Rejected withdrawal for user <code>{target_uid}</code>.", reply_to=message.id)
 
 
 # ================= CALLBACK QUERY HANDLER =================
 @app.on_callback_query()
-async def callback_handler(client: Client, callback_query: CallbackQuery):
-    asyncio.create_task(_process_callback(client, callback_query))
+async def cb_router(client: Client, callback: CallbackQuery):
+    data = callback.data or ""
+    uid = callback.from_user.id
+    chat_id = callback.message.chat.id if getattr(callback, "message", None) else uid
+    msg_id = callback.message.id if getattr(callback, "message", None) else None
 
-
-async def _process_callback(client: Client, callback_query: CallbackQuery):
-    if not callback_query.from_user:
-        return
-    user_id = callback_query.from_user.id
-    data = callback_query.data or ""
-    msg = callback_query.message
-    chat_id = msg.chat.id if msg else user_id
-    msg_id = msg.id if msg else 0
-
-    if await check_double_cb(user_id, data):
-        await answer_cb(callback_query.id, text=None, show_alert=False)
-        return
-
-    if not data.startswith(("bj_", "gw_rev_")):
-        await answer_cb(callback_query.id, text=None, show_alert=False)
-
-    lang = await get_lang(user_id)
-    tr = TR.get(lang, TR["en"])
+    if await check_double_cb(uid, data):
+        return await answer_cb(callback.id, show_alert=False)
 
     if data == "del":
-        if msg:
-            owner = msg_owner.get((chat_id, msg_id))
-            if owner and owner != user_id and not await is_admin(user_id):
-                await answer_cb(callback_query.id, text=tr["not_your_btn"], show_alert=True)
-                return
-            msg_owner.pop((chat_id, msg_id), None)
-            await del_msg(chat_id, msg_id)
+        owner = msg_owner.get((chat_id, msg_id))
+        if owner and owner != uid and not await is_admin(uid):
+            return await answer_cb(callback.id, "This button is not yours!", show_alert=True)
+        await del_msg(chat_id, msg_id)
+        return await answer_cb(callback.id, show_alert=False)
+
+    if data == "noop":
+        return await answer_cb(callback.id, show_alert=False)
+
+    if data == "claim_bonus":
+        u_doc = await get_or_create_user(uid, callback.from_user)
+        now_ts = time.time()
+        last_claim = float(u_doc.get("last_bonus_claim", 0) or 0)
+        rem = BONUS_COOLDOWN_SECONDS - (now_ts - last_claim)
+        if rem > 0:
+            hrs, r_sec = divmod(int(rem), 3600)
+            mins, secs = divmod(r_sec, 60)
+            return await answer_cb(
+                callback.id,
+                f"You already claimed your bonus! Next claim in {hrs}h {mins}m {secs}s.",
+                show_alert=True
+            )
+        ref_count = len(u_doc.get("affiliates", []))
+        bonus_amt = calc_bonus_coins(ref_count)
+        await users_db.update_one(
+            {"user_id": uid},
+            {"$set": {"last_bonus_claim": now_ts}}
+        )
+        if await is_bot_banned(uid):
+            return await answer_cb(
+                callback.id,
+                "Bonus timer reset. Reward-banned accounts do not receive coin rewards.",
+                show_alert=True
+            )
+        await users_db.update_one(
+            {"user_id": uid},
+            {"$inc": {"coin_balance": bonus_amt}}
+        )
+        await answer_cb(
+            callback.id,
+            f"Claimed {bonus_amt:,} Coins! Next claim in 4 hours.",
+            show_alert=True
+        )
+        if msg_id:
+            updated_txt = f"{pe('🎁')} <b>Bonus Claimed!</b>\n\nYou received <b>{bonus_amt:,} Coins</b> ({BASE_BONUS_COINS:,} base + {ref_count} referrals × {EXTRA_REF_COINS}).\nNext claim available in <b>4 hours</b>."
+            await edit_msg(chat_id, msg_id, updated_txt, markup=None)
         return
+
+    if data.startswith("gw_rev_"):
+        if not await is_admin(uid):
+            return await answer_cb(callback.id, "Admin only!", show_alert=True)
+        parts = data.split(":")
+        action = parts[1] if len(parts) > 1 else ""
+        gw_id = parts[2] if len(parts) > 2 else ""
+        rev = pending_giveaway_reviews.get(gw_id)
+        if not rev:
+            return await answer_cb(callback.id, "Review session expired or already completed.", show_alert=True)
+
+        if action == "confirm":
+            await answer_cb(callback.id, "Winners confirmed & published!", show_alert=False)
+            await _publish_final_giveaway_result(gw_id, cancelled=False)
+            if msg_id:
+                await edit_msg(chat_id, msg_id, f"{pe('✅')} <b>Giveaway Winners Confirmed & Published!</b>", markup=None)
+            return
+
+        if action == "cancel":
+            await answer_cb(callback.id, "Giveaway cancelled.", show_alert=False)
+            await _publish_final_giveaway_result(gw_id, cancelled=True)
+            if msg_id:
+                await edit_msg(chat_id, msg_id, f"{pe('❌')} <b>Giveaway Cancelled!</b>", markup=None)
+            return
+
+        if action in ("reroll", "all"):
+            desired_w = max(1, int(rev["gw"].get("winners_count", 1) or 1))
+            new_w = await _pick_weighted_winners(rev["gw"], rev["participants"], desired_w)
+            rev["winners"] = new_w
+            await _send_or_update_admin_review(gw_id, admin_chat_id=chat_id, edit_msg_id=msg_id)
+            return await answer_cb(callback.id, "Rerolled all winners!", show_alert=False)
+
+        if action == "pick" and len(parts) > 3:
+            try:
+                slot_idx = int(parts[3])
+            except ValueError:
+                return await answer_cb(callback.id, "Invalid slot.", show_alert=True)
+            cur_winners = rev["winners"]
+            if 0 <= slot_idx < len(cur_winners):
+                replacement = await _pick_weighted_winners(rev["gw"], rev["participants"], 1, exclude_uids=set(cur_winners))
+                if replacement:
+                    cur_winners[slot_idx] = replacement[0]
+                    await _send_or_update_admin_review(gw_id, admin_chat_id=chat_id, edit_msg_id=msg_id)
+                    return await answer_cb(callback.id, f"Rerolled Winner #{slot_idx + 1}!", show_alert=False)
+                return await answer_cb(callback.id, "No other eligible participants left to reroll.", show_alert=True)
+            return await answer_cb(callback.id, "Winner slot not found.", show_alert=True)
+
+    if data.startswith("gw_enter:"):
+        raw_rest = data[len("gw_enter:"):]
+        if ":" in raw_rest:
+            gw_id, aff_name = raw_rest.split(":", 1)
+        else:
+            gw_id, aff_name = raw_rest, None
+        ok, res_txt = await record_giveaway_entry(client, uid, callback.from_user, gw_id, aff_name=aff_name)
+        if res_txt:
+            await answer_cb(callback.id, res_txt, show_alert=True)
+        else:
+            await answer_cb(callback.id, "Check your DM to complete captcha.", show_alert=False)
+        return
+
+    if data.startswith("gw_") and await is_admin(uid):
+        wiz = giveaway_wizard.get(uid)
+        if not wiz:
+            giveaway_wizard[uid] = {
+                "step": None,
+                "dm_chat_id": chat_id,
+                "wizard_msg_id": msg_id,
+                "data": {
+                    "target_chat_id": TRACK_GROUP_ID,
+                    "host": "",
+                    "amount": "",
+                    "winners_count": 1,
+                    "title": "",
+                    "banner_photo_id": None,
+                    "force_channel": None,
+                    "force_group": True,
+                    "cond_name": False,
+                    "cond_bio": False,
+                    "cond_premium": False,
+                    "min_messages": 0,
+                    "captcha": True,
+                    "notes": "",
+                    "duration_str": ""
+                }
+            }
+            wiz = giveaway_wizard[uid]
+        if msg_id:
+            wiz["wizard_msg_id"] = msg_id
+            wiz["dm_chat_id"] = chat_id
+
+        gdata = wiz["data"]
+
+        if data == "gw_start_new":
+            wiz["step"] = "target_chat"
+            await update_giveaway_wizard_msg(
+                uid,
+                f"{pe('🎉')} <b>New Giveaway Setup (Step 1/9)</b>\n\nEnter Target Group ID or type <code>default</code> (<code>{TRACK_GROUP_ID}</code>):"
+            )
+            return await answer_cb(callback.id, show_alert=False)
+
+        if data == "gw_manage":
+            active_list = await giveaways_db.find({"status": "active"}).to_list(20)
+            if not active_list:
+                await update_giveaway_wizard_msg(
+                    uid,
+                    f"{pe('ℹ️')} <b>No active giveaways running.</b>",
+                    markup=kb([("Start New Giveaway", "gw_start_new", "success", "🎉")])
+                )
+                return await answer_cb(callback.id, show_alert=False)
+            rows = []
+            lines = [f"{pe('⚙️')} <b>Active Giveaways ({len(active_list)}):</b>\n"]
+            for g in active_list:
+                gid_str = g["_id"]
+                lines.append(f"• <b>{html.escape(g.get('title', gid_str))}</b> (<code>{gid_str}</code>) — {len(g.get('participants', []))} entries")
+                rows.append([
+                    btn(f"End {g.get('title', gid_str)[:15]}", data=f"gw_end_now:{gid_str}", style="success"),
+                    btn(f"Cancel", data=f"gw_cancel_now:{gid_str}", style="danger")
+                ])
+            await update_giveaway_wizard_msg(uid, "\n".join(lines), markup={"inline_keyboard": rows})
+            return await answer_cb(callback.id, show_alert=False)
+
+        if data.startswith("gw_end_now:"):
+            target_gw_id = data.split(":", 1)[1]
+            await answer_cb(callback.id, "Ending giveaway...", show_alert=False)
+            await finalize_giveaway(target_gw_id, cancelled=False)
+            return
+
+        if data.startswith("gw_cancel_now:"):
+            target_gw_id = data.split(":", 1)[1]
+            await answer_cb(callback.id, "Cancelling giveaway...", show_alert=False)
+            await finalize_giveaway(target_gw_id, cancelled=True)
+            return
+
+        if data == "gw_skip_banner":
+            gdata["banner_photo_id"] = None
+            wiz["step"] = "force_channel"
+            await update_giveaway_wizard_msg(
+                uid,
+                f"{pe('📢')} <b>Enter Force-Join Channel username or ID</b> (bot must be admin there), or click <b>Skip Force Channel</b>:",
+                markup=kb([("Skip Force Channel", "gw_skip_fchan", "primary")])
+            )
+            return await answer_cb(callback.id, show_alert=False)
+
+        if data == "gw_skip_fchan":
+            gdata["force_channel"] = None
+            wiz["step"] = "conditions"
+            c_txt, c_kb = build_giveaway_wizard_conditions_ui(uid, gdata)
+            await update_giveaway_wizard_msg(uid, c_txt, markup=c_kb)
+            return await answer_cb(callback.id, show_alert=False)
+
+        if data == "gw_toggle_name":
+            gdata["cond_name"] = not gdata.get("cond_name", False)
+            c_txt, c_kb = build_giveaway_wizard_conditions_ui(uid, gdata)
+            await update_giveaway_wizard_msg(uid, c_txt, markup=c_kb)
+            return await answer_cb(callback.id, show_alert=False)
+
+        if data == "gw_toggle_bio":
+            gdata["cond_bio"] = not gdata.get("cond_bio", False)
+            c_txt, c_kb = build_giveaway_wizard_conditions_ui(uid, gdata)
+            await update_giveaway_wizard_msg(uid, c_txt, markup=c_kb)
+            return await answer_cb(callback.id, show_alert=False)
+
+        if data == "gw_toggle_prem":
+            gdata["cond_premium"] = not gdata.get("cond_premium", False)
+            c_txt, c_kb = build_giveaway_wizard_conditions_ui(uid, gdata)
+            await update_giveaway_wizard_msg(uid, c_txt, markup=c_kb)
+            return await answer_cb(callback.id, show_alert=False)
+
+        if data == "gw_ask_minmsg":
+            wiz["step"] = "min_messages"
+            await update_giveaway_wizard_msg(uid, f"{pe('💬')} <b>Enter minimum messages required in group</b> (e.g., <code>20</code> or <code>0</code>):")
+            return await answer_cb(callback.id, show_alert=False)
+
+        if data == "gw_toggle_cap":
+            gdata["captcha"] = not gdata.get("captcha", True)
+            c_txt, c_kb = build_giveaway_wizard_conditions_ui(uid, gdata)
+            await update_giveaway_wizard_msg(uid, c_txt, markup=c_kb)
+            return await answer_cb(callback.id, show_alert=False)
+
+        if data == "gw_to_notes":
+            wiz["step"] = "notes"
+            await update_giveaway_wizard_msg(uid, f"{pe('📝')} <b>Enter Bonus Entry Notes</b> (or type <code>none</code>):")
+            return await answer_cb(callback.id, show_alert=False)
 
     if data.startswith("req_confirm_"):
         try:
             target_uid = int(data.split("_")[2])
         except Exception:
-            await answer_cb(callback_query.id, text="Invalid request.", show_alert=True)
-            return
-        if user_id != target_uid and not await is_admin(user_id):
-            await answer_cb(callback_query.id, text=tr["not_your_btn"], show_alert=True)
-            return
+            return await answer_cb(callback.id, "Invalid request.", show_alert=True)
+        if uid != target_uid:
+            return await answer_cb(callback.id, "This button is not for you!", show_alert=True)
 
         req_info = pending_join_requests.pop(target_uid, None)
-        target_chat = (req_info.get("chat_id") if req_info else None) or TRACK_GROUP_ID
+        target_chat = req_info["chat_id"] if req_info else TRACK_GROUP_ID
         inviter_id = req_info.get("inviter_id") if req_info else None
 
         await unmute_user_in_group(client, target_chat, target_uid)
         await users_db.update_one({"user_id": target_uid}, {"$set": {"ever_joined_group": True}}, upsert=True)
 
         if inviter_id:
-            await credit_direct_affiliate(client, target_uid, inviter_id, target_chat, user_obj=callback_query.from_user)
+            await credit_direct_affiliate(client, target_uid, inviter_id, target_chat, user_obj=callback.from_user)
 
-        if msg:
-            await edit_msg(chat_id, msg_id, f"{pe('✅')} <b>Confirmed!</b> You can now send messages in the group.", markup=None)
-        await answer_cb(callback_query.id, text="Confirmed & unmuted!", show_alert=False)
-        return
-
-    if data.startswith("gw_enter:"):
-        raw_rest = data[len("gw_enter:"):]
-        if ":" in raw_rest:
-            gw_id, aff_name = raw_rest.split(":", 1)
-            aff_name = aff_name or None
+        await answer_cb(callback.id, "Confirmed! You can now send messages in the group.", show_alert=False)
+        if chat_id > 0:
+            await edit_msg(
+                chat_id,
+                msg_id,
+                f"{pe('✅')} <b>Confirmed!</b> You are now verified and unmuted in the group."
+            )
         else:
-            gw_id, aff_name = raw_rest, None
-        if not await pass_fsub(client, callback_query):
-            return
-        ok, msg_txt = await record_giveaway_entry(client, user_id, callback_query.from_user, gw_id, aff_name=aff_name)
-        if msg_txt:
-            await answer_cb(callback_query.id, text=msg_txt, show_alert=True)
+            await edit_msg(
+                chat_id,
+                msg_id,
+                f"{pe('✅')} {mention(target_uid, callback.from_user.first_name)} is now confirmed and can send messages in the group.",
+                markup=None
+            )
         return
-
-    if data.startswith("gw_rev_"):
-        if not await is_admin(user_id):
-            await answer_cb(callback_query.id, text="Admin only.", show_alert=True)
-            return
-        parts = data.split(":")
-        action = parts[0]
-        gw_id = parts[1] if len(parts) > 1 else ""
-        rev = pending_giveaway_reviews.get(gw_id)
-        if not rev:
-            await answer_cb(callback_query.id, text="Giveaway review expired or already finalized.", show_alert=True)
-            return
-
-        if action == "gw_rev_confirm":
-            await answer_cb(callback_query.id, text="Giveaway confirmed & announced!", show_alert=False)
-            await _publish_final_giveaway_result(gw_id, cancelled=False)
-            return
-
-        if action == "gw_rev_cancel":
-            await answer_cb(callback_query.id, text="Giveaway cancelled.", show_alert=False)
-            await _publish_final_giveaway_result(gw_id, cancelled=True)
-            return
-
-        if action in ("gw_rev_reroll", "gw_rev_all"):
-            desired = max(1, int(rev["gw"].get("winners_count", 1) or 1))
-            new_winners = await _pick_weighted_winners(rev["gw"], rev["participants"], desired)
-            rev["winners"] = new_winners
-            await answer_cb(callback_query.id, text="Rerolled winners!", show_alert=False)
-            await _send_or_update_admin_review(gw_id, admin_chat_id=chat_id, edit_msg_id=msg_id)
-            return
-
-        if action == "gw_rev_pick":
-            try:
-                slot_idx = int(parts[2])
-            except Exception:
-                await answer_cb(callback_query.id, text="Invalid slot.", show_alert=True)
-                return
-            current_winners = list(rev["winners"])
-            if slot_idx < 0 or slot_idx >= len(current_winners):
-                await answer_cb(callback_query.id, text="Winner slot not found.", show_alert=True)
-                return
-            replacement = await _pick_weighted_winners(rev["gw"], rev["participants"], 1, exclude_uids=set(current_winners))
-            if not replacement:
-                await answer_cb(callback_query.id, text="No other participants available to reroll.", show_alert=True)
-                return
-            current_winners[slot_idx] = replacement[0]
-            rev["winners"] = current_winners
-            await answer_cb(callback_query.id, text=f"Rerolled Winner #{slot_idx + 1}!", show_alert=False)
-            await _send_or_update_admin_review(gw_id, admin_chat_id=chat_id, edit_msg_id=msg_id)
-            return
-
-    if data.startswith("gw_"):
-        if not await is_admin(user_id):
-            await answer_cb(callback_query.id, text="Admin only.", show_alert=True)
-            return
-        wiz = giveaway_wizard.get(user_id)
-        if not wiz:
-            await answer_cb(callback_query.id, text="Wizard closed. Send /giveaway again.", show_alert=True)
-            return
-        gdata = wiz["data"]
-
-        if data in ("gw_start_new", "gw_back_main"):
-            if data == "gw_back_main":
-                wiz["step"] = None
-                await update_giveaway_wizard_msg(
-                    user_id,
-                    f"{pe('🎉')} <b>GIVEAWAY MANAGER</b>\n\nChoose an option below:",
-                    markup=kb(
-                        [("Start New Giveaway", "gw_start_new", "success", "🎉")],
-                        [("Manage Giveaway", "gw_manage", "primary", "⚙️")]
-                    )
-                )
-                return
-            wiz["step"] = "target_chat"
-            await update_giveaway_wizard_msg(
-                user_id,
-                f"{pe('📍')} <b>Step 1/6:</b> Enter <b>Target Group/Channel Chat ID</b> where the giveaway will be posted, or type <code>default</code> for main group (<code>{TRACK_GROUP_ID}</code>):"
-            )
-            return
-
-        if data == "gw_manage":
-            active_list = await giveaways_db.find({"status": "active"}).to_list(length=10)
-            if not active_list:
-                await update_giveaway_wizard_msg(
-                    user_id,
-                    f"{pe('ℹ️')} <b>No active giveaways right now.</b>",
-                    markup=kb([("Back", "gw_back_main", "primary")])
-                )
-                return
-            rows = []
-            lines = [f"{pe('⚙️')} <b>ACTIVE GIVEAWAYS:</b>\n"]
-            for g in active_list:
-                gid_s = g["_id"]
-                lines.append(f"• <b>{html.escape(str(g.get('title', gid_s)))}</b> (<code>{gid_s}</code>) — {len(g.get('participants', []))} entries")
-                rows.append([("End Now", f"gw_endnow_{gid_s}", "success"), ("Cancel", f"gw_cancel_{gid_s}", "danger")])
-            rows.append([("Back", "gw_back_main", "primary")])
-            await update_giveaway_wizard_msg(user_id, "\n".join(lines), markup=kb(*rows))
-            return
-
-        if data.startswith("gw_endnow_"):
-            gid_s = data[len("gw_endnow_"):]
-            await finalize_giveaway(gid_s, cancelled=False)
-            await update_giveaway_wizard_msg(
-                user_id,
-                f"{pe('✅')} Giveaway <code>{gid_s}</code> ended and sent for admin review.",
-                markup=kb([("Back", "gw_back_main", "primary")])
-            )
-            return
-
-        if data.startswith("gw_cancel_"):
-            gid_s = data[len("gw_cancel_"):]
-            await finalize_giveaway(gid_s, cancelled=True)
-            await update_giveaway_wizard_msg(
-                user_id,
-                f"{pe('❌')} Giveaway <code>{gid_s}</code> cancelled.",
-                markup=kb([("Back", "gw_back_main", "primary")])
-            )
-            return
-
-        if data == "gw_skip_banner":
-            gdata["banner_photo_id"] = await _fetch_banner_file_id(client, gdata.get("target_chat_id", TRACK_GROUP_ID))
-            wiz["step"] = "force_channel"
-            await update_giveaway_wizard_msg(
-                user_id,
-                f"{pe('📢')} Send <b>Force Join Channel</b> (e.g. <code>@channel</code> or chat ID) where bot is admin, or click <b>No Force Channel</b>.",
-                markup=kb([("No Force Channel", "gw_no_fchan", "primary")])
-            )
-            return
-
-        if data == "gw_no_fchan":
-            gdata["force_channel"] = None
-            wiz["step"] = "conditions"
-            c_txt, c_kb = build_giveaway_wizard_conditions_ui(user_id, gdata)
-            await update_giveaway_wizard_msg(user_id, c_txt, markup=c_kb)
-            return
-
-        if data == "gw_toggle_name":
-            gdata["cond_name"] = not bool(gdata.get("cond_name", False))
-            c_txt, c_kb = build_giveaway_wizard_conditions_ui(user_id, gdata)
-            await update_giveaway_wizard_msg(user_id, c_txt, markup=c_kb)
-            return
-
-        if data == "gw_toggle_bio":
-            gdata["cond_bio"] = not bool(gdata.get("cond_bio", False))
-            c_txt, c_kb = build_giveaway_wizard_conditions_ui(user_id, gdata)
-            await update_giveaway_wizard_msg(user_id, c_txt, markup=c_kb)
-            return
-
-        if data == "gw_toggle_prem":
-            gdata["cond_premium"] = not bool(gdata.get("cond_premium", False))
-            c_txt, c_kb = build_giveaway_wizard_conditions_ui(user_id, gdata)
-            await update_giveaway_wizard_msg(user_id, c_txt, markup=c_kb)
-            return
-
-        if data == "gw_toggle_cap":
-            gdata["captcha"] = not bool(gdata.get("captcha", True))
-            c_txt, c_kb = build_giveaway_wizard_conditions_ui(user_id, gdata)
-            await update_giveaway_wizard_msg(user_id, c_txt, markup=c_kb)
-            return
-
-        if data == "gw_ask_minmsg":
-            wiz["step"] = "min_messages"
-            await update_giveaway_wizard_msg(user_id, f"{pe('💬')} Enter <b>minimum messages</b> required in the group (e.g. <code>0</code> or <code>50</code>):")
-            return
-
-        if data == "gw_to_notes":
-            wiz["step"] = "notes"
-            await update_giveaway_wizard_msg(
-                user_id,
-                f"{pe('📝')} Enter <b>Bonus Entries / Extra Notes</b> for the giveaway post, or type <code>skip</code>:",
-                markup=kb([("Skip Notes", "gw_skip_notes", "primary")])
-            )
-            return
-
-        if data == "gw_skip_notes":
-            gdata["notes"] = ""
-            wiz["step"] = "duration"
-            await update_giveaway_wizard_msg(
-                user_id,
-                f"{pe('⏱')} <b>Giveaway Duration:</b> Enter how long the giveaway should run (e.g. <code>10m</code>, <code>2h</code>, <code>1d</code>, or <code>30s</code>):"
-            )
-            return
 
     if data.startswith("bj_"):
         parts = data.split(":")
@@ -5282,562 +5292,455 @@ async def _process_callback(client: Client, callback_query: CallbackQuery):
         try:
             target_uid = int(parts[1])
         except Exception:
-            await answer_cb(callback_query.id, text="Invalid session.", show_alert=True)
-            return
-        if user_id != target_uid:
-            await answer_cb(callback_query.id, text=tr["not_your_btn"], show_alert=True)
-            return
+            return await answer_cb(callback.id, "Invalid game session.", show_alert=True)
+        if uid != target_uid:
+            return await answer_cb(callback.id, "This button is not yours!", show_alert=True)
 
         if action == "bj_start":
             try:
-                bet_amt = round(float(parts[2]), 2)
+                next_bet = round(float(parts[2]), 2)
             except Exception:
-                await answer_cb(callback_query.id, text="Invalid bet amount.", show_alert=True)
-                return
+                return await answer_cb(callback.id, "Invalid bet amount.", show_alert=True)
             conf = await get_config()
             min_bet = float(conf.get("min_bet", 1.0))
-            if bet_amt < min_bet:
-                await answer_cb(callback_query.id, text=f"Minimum bet is {usd(min_bet)}", show_alert=True)
-                return
+            u_doc = await get_or_create_user(uid, callback.from_user)
+            bal = float(u_doc.get("coin_balance", 0.0))
+            if next_bet < min_bet:
+                return await answer_cb(callback.id, f"Minimum bet is {usd(min_bet)}", show_alert=True)
+            if next_bet > bal:
+                return await answer_cb(callback.id, f"Insufficient coin balance ({usd(bal)}).", show_alert=True)
 
             async with bj_lock:
-                if user_id in bj_sessions or user_id in busy or user_id in user_match:
-                    await answer_cb(callback_query.id, text="Finish your active game first!", show_alert=True)
-                    return
-                debited = await users_db.find_one_and_update(
-                    {"user_id": user_id, "coin_balance": {"$gte": bet_amt}},
-                    {"$inc": {"coin_balance": -bet_amt}}
-                )
-                if not debited:
-                    await answer_cb(callback_query.id, text="Insufficient coin balance!", show_alert=True)
-                    return
+                if uid in bj_sessions or uid in busy or uid in user_match:
+                    return await answer_cb(callback.id, "Finish your active game first!", show_alert=True)
+                await users_db.update_one({"user_id": uid}, {"$inc": {"coin_balance": -next_bet}})
                 deck = [(r, s) for s in BJ_SUITS for r in BJ_RANKS]
                 random.shuffle(deck)
                 p_hand = [draw_bj_card(deck), draw_bj_card(deck)]
                 d_hand = [draw_bj_card(deck), draw_bj_card(deck)]
                 sess = {
-                    "bet": bet_amt,
+                    "bet": next_bet,
                     "deck": deck,
                     "player_hand": p_hand,
                     "dealer_hand": d_hand,
                     "doubled": False
                 }
-                bj_sessions[user_id] = sess
+                bj_sessions[uid] = sess
 
-            await answer_cb(callback_query.id, text=None, show_alert=False)
+            await answer_cb(callback.id, show_alert=False)
             p_val, _ = bj_hand_value(p_hand)
-            d_val, _ = bj_hand_value(d_hand)
-            if p_val == 21 and d_val == 21:
-                async with bj_lock:
-                    bj_sessions.pop(user_id, None)
-                await finish_bj_game(user_id, chat_id, msg_id, sess, "push", 1.0)
-                return
             if p_val == 21:
                 async with bj_lock:
-                    bj_sessions.pop(user_id, None)
-                await finish_bj_game(user_id, chat_id, msg_id, sess, "blackjack", 2.2)
+                    bj_sessions.pop(uid, None)
+                await finish_bj_game(uid, chat_id, msg_id, sess, "blackjack", 2.2)
                 return
-            await edit_msg(chat_id, msg_id, build_bj_text(user_id, sess, hide_dealer=True), markup=get_bj_kb(user_id, sess), owner_id=user_id)
+            await edit_msg(chat_id, msg_id, build_bj_text(uid, sess, hide_dealer=True), markup=get_bj_kb(uid, sess), owner_id=uid)
             return
 
         async with bj_lock:
-            sess = bj_sessions.get(user_id)
+            sess = bj_sessions.get(uid)
             if not sess:
-                await answer_cb(callback_query.id, text="This game has already ended.", show_alert=True)
-                return
+                return await answer_cb(callback.id, "This Blackjack game has ended.", show_alert=True)
 
             if action == "bj_hit":
                 sess["player_hand"].append(draw_bj_card(sess["deck"]))
                 p_val, _ = bj_hand_value(sess["player_hand"])
+                await answer_cb(callback.id, show_alert=False)
                 if p_val > 21:
-                    bj_sessions.pop(user_id, None)
-                    await answer_cb(callback_query.id, text=None, show_alert=False)
-                    await finish_bj_game(user_id, chat_id, msg_id, sess, "bust", 0.0)
-                    return
-                if p_val == 21:
-                    bj_sessions.pop(user_id, None)
-                    await answer_cb(callback_query.id, text=None, show_alert=False)
-                    await resolve_bj_dealer(user_id, chat_id, msg_id, sess)
-                    return
-                await answer_cb(callback_query.id, text=None, show_alert=False)
-                await edit_msg(chat_id, msg_id, build_bj_text(user_id, sess, hide_dealer=True), markup=get_bj_kb(user_id, sess), owner_id=user_id)
+                    bj_sessions.pop(uid, None)
+                    await finish_bj_game(uid, chat_id, msg_id, sess, "bust", 0.0)
+                elif p_val == 21:
+                    bj_sessions.pop(uid, None)
+                    await resolve_bj_dealer(uid, chat_id, msg_id, sess)
+                else:
+                    await edit_msg(chat_id, msg_id, build_bj_text(uid, sess, hide_dealer=True), markup=get_bj_kb(uid, sess), owner_id=uid)
                 return
 
             if action == "bj_stand":
-                bj_sessions.pop(user_id, None)
-                await answer_cb(callback_query.id, text=None, show_alert=False)
-                await resolve_bj_dealer(user_id, chat_id, msg_id, sess)
+                bj_sessions.pop(uid, None)
+                await answer_cb(callback.id, show_alert=False)
+                await resolve_bj_dealer(uid, chat_id, msg_id, sess)
                 return
 
             if action == "bj_double":
                 if sess.get("doubled") or len(sess["player_hand"]) != 2:
-                    await answer_cb(callback_query.id, text="Cannot double now.", show_alert=True)
-                    return
+                    return await answer_cb(callback.id, "Double not available now.", show_alert=True)
                 extra_bet = float(sess["bet"])
-                debited = await users_db.find_one_and_update(
-                    {"user_id": user_id, "coin_balance": {"$gte": extra_bet}},
-                    {"$inc": {"coin_balance": -extra_bet}}
-                )
-                if not debited:
-                    await answer_cb(callback_query.id, text="Insufficient coin balance to double!", show_alert=True)
-                    return
+                u_doc = await get_or_create_user(uid, callback.from_user)
+                if float(u_doc.get("coin_balance", 0.0)) < extra_bet:
+                    return await answer_cb(callback.id, "Insufficient coins to double!", show_alert=True)
+                await users_db.update_one({"user_id": uid}, {"$inc": {"coin_balance": -extra_bet}})
                 sess["bet"] = round(extra_bet * 2, 2)
                 sess["doubled"] = True
                 sess["player_hand"].append(draw_bj_card(sess["deck"]))
-                bj_sessions.pop(user_id, None)
-                await answer_cb(callback_query.id, text=None, show_alert=False)
-                await resolve_bj_dealer(user_id, chat_id, msg_id, sess)
+                p_val, _ = bj_hand_value(sess["player_hand"])
+                bj_sessions.pop(uid, None)
+                await answer_cb(callback.id, f"Doubled bet to {usd(sess['bet'])}!", show_alert=False)
+                if p_val > 21:
+                    await finish_bj_game(uid, chat_id, msg_id, sess, "bust", 0.0)
+                else:
+                    await resolve_bj_dealer(uid, chat_id, msg_id, sess)
                 return
 
             if action == "bj_cashout":
                 co_amt = calc_bj_cashout(sess)
                 if co_amt <= 0:
-                    await answer_cb(callback_query.id, text="Cashout not available yet (reach 17+).", show_alert=True)
-                    return
-                bj_sessions.pop(user_id, None)
-                await answer_cb(callback_query.id, text=None, show_alert=False)
-                await finish_bj_game(user_id, chat_id, msg_id, sess, "cashout", 0.0, fixed_payout=co_amt)
+                    return await answer_cb(callback.id, "Cashout not available for current hand.", show_alert=True)
+                bj_sessions.pop(uid, None)
+                await answer_cb(callback.id, f"Cashed out {usd(co_amt)} coins!", show_alert=False)
+                await finish_bj_game(uid, chat_id, msg_id, sess, "cashout", 0.0, fixed_payout=co_amt)
                 return
 
     if data.startswith("mode:"):
         _, game, stake_s, mode = data.split(":")
-        stake = float(stake_s)
-        if msg_owner.get((chat_id, msg_id), user_id) != user_id:
-            await answer_cb(callback_query.id, text=tr["not_your_btn"], show_alert=True)
-            return
-        await edit_msg(chat_id, msg_id, target_screen_text(game), markup=target_screen_kb(game, stake, mode), owner_id=user_id)
+        owner = msg_owner.get((chat_id, msg_id))
+        if owner and owner != uid:
+            return await answer_cb(callback.id, "This button is not yours!", show_alert=True)
+        await answer_cb(callback.id, show_alert=False)
+        await edit_msg(chat_id, msg_id, target_screen_text(game), markup=target_screen_kb(game, float(stake_s), mode), owner_id=uid)
         return
 
     if data.startswith("back_mode:"):
         _, game, stake_s = data.split(":")
-        stake = float(stake_s)
-        if msg_owner.get((chat_id, msg_id), user_id) != user_id:
-            await answer_cb(callback_query.id, text=tr["not_your_btn"], show_alert=True)
-            return
-        await edit_msg(chat_id, msg_id, mode_screen_text(game), markup=mode_screen_kb(game, stake), owner_id=user_id)
+        owner = msg_owner.get((chat_id, msg_id))
+        if owner and owner != uid:
+            return await answer_cb(callback.id, "This button is not yours!", show_alert=True)
+        await answer_cb(callback.id, show_alert=False)
+        await edit_msg(chat_id, msg_id, mode_screen_text(game), markup=mode_screen_kb(game, float(stake_s)), owner_id=uid)
         return
 
     if data.startswith("tgt:"):
         _, game, stake_s, mode, tgt_s = data.split(":")
-        stake, target = float(stake_s), int(tgt_s)
-        if msg_owner.get((chat_id, msg_id), user_id) != user_id:
-            await answer_cb(callback_query.id, text=tr["not_your_btn"], show_alert=True)
-            return
-        opp_kb = kb(
-            [("Play with bot", f"opp:{game}:{stake}:{mode}:{target}:bot", "success", "🤖")],
-            [("Play with another player", f"opp:{game}:{stake}:{mode}:{target}:pvp", "primary", "👥")],
+        owner = msg_owner.get((chat_id, msg_id))
+        if owner and owner != uid:
+            return await answer_cb(callback.id, "This button is not yours!", show_alert=True)
+        stake, tgt = float(stake_s), int(tgt_s)
+        m_label = get_mode_label(mode)
+        txt = f"{game_pe(game)} <b>{game.title()} — {m_label}</b>\n\n{pe('💰')} <b>Bet:</b> {usd(stake)} {pe('🪙')}\n{pe('🏆')} <b>Points to win:</b> {tgt}\n\n<b>Choose who to play against:</b>"
+        markup = kb(
+            [("Play with another player", f"opp:{game}:{stake}:{mode}:{tgt}:pvp", "primary", "👥")],
+            [(f"Play with {CASINO_NAME}", f"opp:{game}:{stake}:{mode}:{tgt}:bot", "success", "🤖")],
             [("Back", f"mode:{game}:{stake}:{mode}", "danger", "❌")]
         )
-        await edit_msg(chat_id, msg_id, f"{game_pe(game)} <b>Choose your opponent</b>", markup=opp_kb, owner_id=user_id)
+        await answer_cb(callback.id, show_alert=False)
+        await edit_msg(chat_id, msg_id, txt, markup=markup, owner_id=uid)
         return
 
     if data.startswith("opp:"):
         _, game, stake_s, mode, tgt_s, who = data.split(":")
-        stake, target = float(stake_s), int(tgt_s)
-        if msg_owner.get((chat_id, msg_id), user_id) != user_id:
-            await answer_cb(callback_query.id, text=tr["not_your_btn"], show_alert=True)
-            return
-        if user_id in busy or user_id in user_match or user_id in bj_sessions:
-            await answer_cb(callback_query.id, text="Finish your active game first!", show_alert=True)
-            return
-        busy.add(user_id)
+        owner = msg_owner.get((chat_id, msg_id))
+        if owner and owner != uid:
+            return await answer_cb(callback.id, "This button is not yours!", show_alert=True)
+        stake, tgt = float(stake_s), int(tgt_s)
+        if uid in busy or uid in user_match or uid in bj_sessions:
+            return await answer_cb(callback.id, "Finish your active game first!", show_alert=True)
+        busy.add(uid)
         try:
-            gid = await db_open_game(user_id, game, mode, stake, 0 if who == "bot" else -1)
+            gid = await db_open_game(uid, game, mode, stake, opponent=0 if who == "bot" else -1)
         except Exception as e:
-            busy.discard(user_id)
-            await answer_cb(callback_query.id, text=str(e), show_alert=True)
-            return
-
+            busy.discard(uid)
+            return await answer_cb(callback.id, str(e), show_alert=True)
+        await answer_cb(callback.id, show_alert=False)
+        m = Match(game, mode, tgt, stake, (uid, 0 if who == "bot" else -1))
+        m_label = get_mode_label(mode)
         if who == "bot":
-            m = Match(game, mode, target, stake, (user_id, 0))
-            sess = {
-                "gid": gid, "type": "bot", "chat_id": chat_id, "game": game, "mode": mode, "target": target,
-                "stake": stake, "match": m, "ua": user_id, "ub": 0, "turn_uid": user_id,
-                "u_rolls": [], "b_rolls": [], "status": "playing", "rolling": False,
-                "round_num": 1, "created_at": time.time(), "last_action": time.time(),
-                "prompt_msg_id": 0, "lock": asyncio.Lock()
-            }
-            matches[gid] = sess
-            user_match[user_id] = gid
-            await edit_msg(chat_id, msg_id, f"{mention(user_id)}, <b>your turn!</b> {game_pe(game)}", markup=turn_kb(sess, show_bot_first=True, is_round_start=True), owner_id=user_id)
-            sent_res = await tg("getUpdates", limit=1) if False else None
-            _ = sent_res
-            sess["prompt_msg_id"] = msg_id
+            sess = {"gid": gid, "chat_id": chat_id, "type": "bot", "game": game, "stake": stake, "mode": mode, "target": tgt, "match": m, "ua": uid, "ub": None, "u_rolls": [], "b_rolls": [], "turn_uid": uid, "status": "playing", "rolling": False, "round_num": 1, "last_action": time.time(), "prompt_msg_id": msg_id, "lock": asyncio.Lock()}
+            matches[gid], user_match[uid] = sess, gid
+            busy.discard(uid)
+            await edit_msg(chat_id, msg_id, f"{game_pe(game)} <b>{game.title()} ({m_label})</b> | {usd(stake)} {pe('🪙')} | First to <b>{tgt}</b>\n\n{mention(uid)}, <b>your turn!</b> {game_pe(game)}", markup=turn_kb(sess, show_bot_first=True, is_round_start=True), owner_id=uid)
         else:
-            m = Match(game, mode, target, stake, (user_id, 0))
-            sess = {
-                "gid": gid, "type": "pvp", "chat_id": chat_id, "game": game, "mode": mode, "target": target,
-                "stake": stake, "match": m, "ua": user_id, "ub": 0, "turn_uid": 0,
-                "u_rolls": [], "b_rolls": [], "status": "waiting", "rolling": False,
-                "round_num": 1, "created_at": time.time(), "last_action": time.time(),
-                "prompt_msg_id": msg_id, "lock": asyncio.Lock()
-            }
-            matches[gid] = sess
-            user_match[user_id] = gid
-            pvp_kb = kb([("Join", f"pvp_join:{gid}", "success", "🤝")], [("Cancel", f"pvp_cancel:{gid}", "danger", "❌")])
-            await edit_msg(chat_id, msg_id, f"{mention(user_id)} <b>is looking for an opponent to play {game.title()}!</b>\n\n{pe('💰')} <b>Bet: {usd(stake)}</b> {pe('🪙')}\n{pe('🎮')} <b>Mode: {get_mode_label(mode)}</b>\n{pe('🏆')} <b>To win: {target}</b>", markup=pvp_kb, owner_id=user_id)
+            sess = {"gid": gid, "chat_id": chat_id, "type": "pvp", "game": game, "stake": stake, "mode": mode, "target": tgt, "match": m, "ua": uid, "ub": None, "u_rolls": [], "b_rolls": [], "turn_uid": None, "status": "waiting", "rolling": False, "round_num": 1, "created_at": time.time(), "last_action": time.time(), "prompt_msg_id": msg_id, "lock": asyncio.Lock()}
+            matches[gid], user_match[uid] = sess, gid
+            busy.discard(uid)
+            await edit_msg(chat_id, msg_id, f"{game_pe(game)} <b>{mention(uid)}</b> wants to play <b>{game.title()} ({m_label})</b>\n\n{pe('💰')} <b>Bet:</b> {usd(stake)} {pe('🪙')}\n{pe('🏆')} <b>First to:</b> {tgt} points\n\n<i>Waiting for an opponent...</i>", markup=kb([("Join game", f"join:{gid}", "success", "🤝")]), owner_id=uid)
+        return
+
+    if data.startswith("join:"):
+        gid = data.split(":", 1)[1]
+        sess = matches.get(gid)
+        if not sess or sess.get("status") != "waiting":
+            return await answer_cb(callback.id, "Game expired or already started.", show_alert=True)
+        if uid == sess["ua"]:
+            return await answer_cb(callback.id, "You cannot join your own game!", show_alert=True)
+        if uid in busy or uid in user_match or uid in bj_sessions:
+            return await answer_cb(callback.id, "Finish your active game first!", show_alert=True)
+        busy.add(uid)
+        try:
+            gid_b = await db_open_game(uid, sess["game"], sess["mode"], sess["stake"], opponent=sess["ua"])
+        except Exception as e:
+            busy.discard(uid)
+            return await answer_cb(callback.id, str(e), show_alert=True)
+        async with sess["lock"]:
+            if sess.get("status") != "waiting":
+                busy.discard(uid)
+                await db_void_game(gid_b)
+                return await answer_cb(callback.id, "Someone just joined this game!", show_alert=True)
+            sess["ub"], sess["gid_b"], sess["status"] = uid, gid_b, "playing"
+            sess["match"].players = (sess["ua"], uid)
+            sess["turn_uid"], sess["last_action"] = sess["ua"], time.time()
+            user_match[uid] = gid
+        busy.discard(uid)
+        await answer_cb(callback.id, "Joined! Match starting!", show_alert=False)
+        await edit_msg(chat_id, msg_id, f"{game_pe(sess['game'])} <b>Match Started!</b>\n{mention(sess['ua'])} vs {mention(uid)}\n\n{mention(sess['ua'])}, <b>your turn!</b> {game_pe(sess['game'])}", markup=turn_kb(sess, is_round_start=True), owner_id=sess["ua"])
         return
 
     if data.startswith("cashout:"):
-        gid = data.split(":")[1]
+        gid = data.split(":", 1)[1]
         sess = matches.get(gid)
-        if not sess or sess.get("status") != "playing" or sess["ua"] != user_id:
-            await answer_cb(callback_query.id, text="Cannot cashout now.", show_alert=True)
-            return
+        if not sess or sess.get("status") != "playing" or sess["type"] != "bot":
+            return await answer_cb(callback.id, "Cashout not available.", show_alert=True)
+        if uid != sess["ua"]:
+            return await answer_cb(callback.id, "Only the player can cash out!", show_alert=True)
+        if sess.get("rolling"):
+            return await answer_cb(callback.id, "Wait for current roll to finish.", show_alert=True)
+        m = sess["match"]
+        co_amt = calc_cashout(sess["stake"], m.score[0], m.score[1], sess["target"])
+        if co_amt <= 0:
+            return await answer_cb(callback.id, "You need a lead to cash out!", show_alert=True)
         async with sess["lock"]:
-            if sess.get("status") != "playing" or sess.get("rolling"):
-                return
-            m = sess["match"]
-            co = calc_cashout(sess["stake"], m.score[0], m.score[1], sess["target"])
-            if co <= 0:
-                await answer_cb(callback_query.id, text="Cashout not available right now.", show_alert=True)
-                return
-            await finish_match(sess, co, cashed_out=True, reply_to_id=msg_id)
+            if sess.get("status") != "playing":
+                return await answer_cb(callback.id, "Game already ended.", show_alert=True)
+            sess["status"] = "ended"
+        await answer_cb(callback.id, f"Cashed out {usd(co_amt)} coins!", show_alert=False)
+        await finish_match(sess, co_amt, 0.0, cashed_out=True, reply_to_id=msg_id)
         return
 
     if data.startswith("roll:"):
         _, gid, order = data.split(":")
         sess = matches.get(gid)
         if not sess or sess.get("status") != "playing":
-            await answer_cb(callback_query.id, text="This game has already ended.", show_alert=True)
-            return
-        if sess.get("turn_uid") != user_id:
-            await answer_cb(callback_query.id, text="Not your turn!", show_alert=True)
-            return
-        asyncio.create_task(handle_roll_button(sess, user_id, order, reply_to_id=msg_id))
-        return
-
-    if data.startswith("pvp_cancel:"):
-        gid = data.split(":")[1]
-        sess = matches.get(gid)
-        if not sess or sess.get("status") != "waiting" or sess["ua"] != user_id:
-            return
-        matches.pop(gid, None)
-        user_match.pop(user_id, None)
-        busy.discard(user_id)
-        await db_void_game(gid)
-        await edit_msg(chat_id, msg_id, f"{pe('❌')} <b>Match cancelled — stake refunded.</b>", markup=None)
-        return
-
-    if data.startswith("pvp_join:"):
-        gid = data.split(":")[1]
-        sess = matches.get(gid)
-        if not sess or sess.get("status") != "waiting":
-            await answer_cb(callback_query.id, text="Match no longer available.", show_alert=True)
-            return
-        if user_id == sess["ua"]:
-            await answer_cb(callback_query.id, text="You cannot join your own match!", show_alert=True)
-            return
-        if user_id in busy or user_id in user_match or user_id in bj_sessions:
-            await answer_cb(callback_query.id, text="Finish your active game first!", show_alert=True)
-            return
-        busy.add(user_id)
-        try:
-            gid_b = await db_open_game(user_id, sess["game"], sess["mode"], sess["stake"], sess["ua"])
-        except Exception as e:
-            busy.discard(user_id)
-            await answer_cb(callback_query.id, text=str(e), show_alert=True)
-            return
-
-        async with sess["lock"]:
-            if sess.get("status") != "waiting":
-                busy.discard(user_id)
-                await db_close_game(gid_b, sess["stake"], void=True)
-                await answer_cb(callback_query.id, text="Match already started!", show_alert=True)
-                return
-            sess["ub"] = user_id
-            sess["gid_b"] = gid_b
-            sess["match"].players = (sess["ua"], user_id)
-            sess["status"] = "playing"
-            sess["turn_uid"] = sess["ua"]
-            sess["last_action"] = time.time()
-            user_match[user_id] = gid
-        if sess.get("prompt_msg_id"):
-            asyncio.create_task(clear_buttons(chat_id, sess["prompt_msg_id"]))
-        sent = await send_msg(chat_id, f"{mention(user_id)} <b>joined the match!</b>\n\n{mention(sess['ua'])}, <b>your turn!</b> {game_pe(sess['game'])}", markup=turn_kb(sess, is_round_start=True), owner_id=sess["ua"])
-        sess["prompt_msg_id"] = sent["message_id"] if sent else 0
-        return
-
-    if data == "check_fsub":
-        if await is_user_subscribed(client, user_id):
-            user = await get_or_create_user(user_id, callback_query.from_user)
-            if not user.get("bio_link"):
-                try:
-                    invite = await asyncio.wait_for(
-                        app.create_chat_invite_link(TRACK_GROUP_ID, name=f"Affiliate_{user_id}", creates_join_request=True),
-                        timeout=5
-                    )
-                    await users_db.update_one({"user_id": user_id}, {"$set": {"bio_link": invite.invite_link}})
-                    user["bio_link"] = invite.invite_link
-                except Exception:
-                    pass
-            welcome_body = tr["welcome"].format(tag=REQUIRED_USERNAME_TAG, link=user.get("bio_link") or "No Link Generated")
-            await edit_msg(chat_id, msg_id, welcome_body, markup=get_main_menu(lang), owner_id=user_id)
-        else:
-            await answer_cb(callback_query.id, text="You haven't joined both the channel and group yet!", show_alert=True)
-        return
-
-    if data == "claim_bonus":
-        if await is_bot_banned(user_id):
-            await answer_cb(callback_query.id, text="Bot-banned accounts cannot claim bonus rewards.", show_alert=True)
-            return
-        user_data = await get_or_create_user(user_id, callback_query.from_user)
-        now_ts = int(time.time())
-        last_claim = int(user_data.get("last_bonus_claim", 0) or 0)
-        elapsed = now_ts - last_claim
-        if last_claim > 0 and elapsed < BONUS_COOLDOWN_SECONDS:
-            rem = BONUS_COOLDOWN_SECONDS - elapsed
-            hrs, rem_s = divmod(rem, 3600)
-            mins, secs = divmod(rem_s, 60)
-            await answer_cb(callback_query.id, text=f"Already claimed! Try again in {hrs}h {mins}m {secs}s.", show_alert=True)
-            return
-
-        total_refs = len(user_data.get("affiliates", []))
-        reward_coins = calc_bonus_coins(total_refs)
-        await users_db.update_one(
-            {"user_id": user_id},
-            {
-                "$inc": {"coin_balance": reward_coins},
-                "$set": {"last_bonus_claim": now_ts}
-            }
-        )
-        updated_u = await get_or_create_user(user_id, callback_query.from_user)
-        new_coin_bal = float(updated_u.get("coin_balance", 0.0))
-        res_text = (
-            f"{pe('🎁')} <b>Bonus Claimed!</b>\n\n"
-            f"{pe('🪙')} <b>Received:</b> +{reward_coins:,} Coins (Base 1,500 + {total_refs} refs × 250)\n"
-            f"{pe('💼')} <b>New Coin Balance:</b> {usd(new_coin_bal)}\n"
-            f"{pe('⏱')} <b>Next Claim:</b> In 4 hours"
-        )
-        await edit_msg(chat_id, msg_id, res_text, markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=user_id)
-        return
-
-    if data == "menu_lang":
-        btns = kb(
-            [("English", "lang_en", "primary", "🇬🇧"), ("Русский", "lang_ru", "danger", "🇷🇺")],
-            [("Hindi", "lang_hi", "success", "🇮🇳"), (tr["btn_back"], "menu_main", "danger", "🔙")]
-        )
-        await edit_msg(chat_id, msg_id, "Select your language / Выберите язык / Choose language:", markup=btns, owner_id=user_id)
-        return
-
-    if data.startswith("lang_"):
-        new_lang = data.split("_")[1]
-        if new_lang in TR:
-            user_langs[user_id] = new_lang
-            await users_db.update_one({"user_id": user_id}, {"$set": {"lang": new_lang}}, upsert=True)
-            n_tr = TR[new_lang]
-            user = await get_or_create_user(user_id, callback_query.from_user)
-            welcome_body = n_tr["welcome"].format(tag=REQUIRED_USERNAME_TAG, link=user.get("bio_link") or "No Link Generated")
-            await edit_msg(chat_id, msg_id, f"{n_tr['lang_set']}\n\n{welcome_body}", markup=get_main_menu(new_lang), owner_id=user_id)
-        return
-
-    if data == "menu_main":
-        user = await get_or_create_user(user_id, callback_query.from_user)
-        welcome_body = tr["welcome"].format(tag=REQUIRED_USERNAME_TAG, link=user.get("bio_link") or "No Link Generated")
-        await edit_msg(chat_id, msg_id, welcome_body, markup=get_main_menu(lang), owner_id=user_id)
-        return
-
-    if data == "menu_verify":
-        user_data = await get_or_create_user(user_id, callback_query.from_user)
-        try:
-            chat_info = await asyncio.wait_for(app.get_chat(user_id), timeout=5)
-        except Exception:
-            chat_info = None
-        full_name = f"{callback_query.from_user.first_name or ''} {callback_query.from_user.last_name or ''}".lower()
-        name_ok = REQUIRED_USERNAME_TAG.lower() in full_name
-        bio_link = (user_data.get("bio_link") or "").strip()
-        bio_ok = bool(bio_link and chat_info and bio_link in (chat_info.bio or ""))
-        if name_ok and bio_ok:
-            await users_db.update_one({"user_id": user_id}, {"$set": {"verified": True}})
-            res_txt = tr["verify_ok"]
-        else:
-            res_txt = tr["verify_fail"].format(tag=REQUIRED_USERNAME_TAG)
-        await edit_msg(chat_id, msg_id, res_txt, markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=user_id)
-        return
-
-    if data == "menu_affiliate":
-        conf = await get_config()
-        if not conf.get("affiliate_enabled", True):
-            await edit_msg(chat_id, msg_id, tr["affiliate_disabled"], markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=user_id)
-            return
-        user = await get_or_create_user(user_id, callback_query.from_user)
-        invite_link = user.get("affiliate_link")
-        if not invite_link:
-            try:
-                invite = await asyncio.wait_for(
-                    app.create_chat_invite_link(TRACK_GROUP_ID, name=f"Affiliate_{user_id}", creates_join_request=True),
-                    timeout=5
-                )
-                invite_link = invite.invite_link
-                await users_db.update_one({"user_id": user_id}, {"$set": {"affiliate_link": invite_link}})
-            except Exception:
-                await edit_msg(chat_id, msg_id, f"{pe('❌')} Error creating link.", markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=user_id)
-                return
-        markup = kb([("Affiliate Status", "menu_aff_stats", "primary", "📊")], [(tr["btn_back"], "menu_main", "danger", "🔙")])
-        await edit_msg(chat_id, msg_id, tr["affiliate_link"].format(link=invite_link), markup=markup, owner_id=user_id)
-        return
-
-    if data == "menu_aff_stats":
-        user = await get_or_create_user(user_id, callback_query.from_user)
-        conf = await get_config()
-        real_c = len(user.get("affiliates", []))
-        left_c = len(user.get("left_affiliates", []))
-        fake_c = len(user.get("fake_affiliates", []))
-        txt = tr["affiliate_stats"].format(real=real_c, left=left_c, fake=fake_c, reward=conf.get("affiliate_reward", 3.0), req=conf.get("affiliate_req", 100))
-        await edit_msg(chat_id, msg_id, txt, markup=kb([(tr["btn_back"], "menu_affiliate", "danger", "🔙")]), owner_id=user_id)
-        return
-
-    if data == "menu_leaderboard":
-        text = await generate_new_leaderboard("message")
-        btns = kb([(tr["btn_coins"], "ldb_coins", "primary", "🪙"), (tr["btn_messages"], "ldb_messages", "success", "💬")], [(tr["btn_back"], "menu_main", "danger", "🔙")])
-        await edit_msg(chat_id, msg_id, text, markup=btns, owner_id=user_id)
-        return
-
-    if data.startswith("ldb_"):
-        metric = "coin" if data == "ldb_coins" else "message"
-        text = await generate_new_leaderboard(metric)
-        is_private = (msg.chat.type == enums.ChatType.PRIVATE) if msg else True
-        row1 = [(tr["btn_coins"], "ldb_coins", "primary", "🪙"), (tr["btn_messages"], "ldb_messages", "success", "💬")]
-        btns = kb(row1, [(tr["btn_back"], "menu_main", "danger", "🔙")]) if is_private else kb(row1)
-        await edit_msg(chat_id, msg_id, text, markup=btns, owner_id=user_id)
-        return
-
-    if data == "menu_draw":
-        conf = await get_config()
-        if not conf.get("draw_enabled", True):
-            await edit_msg(chat_id, msg_id, f"{pe('⚠️')} <b>Draw now disabled, soon coming.</b>", markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=user_id)
-            return
-        draw_data = await config_db.find_one({"_id": "latest_draw"})
-        if not draw_data or not draw_data.get("winners"):
-            txt = tr["draw_none"]
-        else:
-            winners_text = ""
-            for i, wid in enumerate(draw_data["winners"], 1):
-                u_doc = await users_db.find_one({"user_id": wid})
-                name = await fetch_real_name(wid, u_doc.get("name") if u_doc else None)
-                winners_text += f"{i}. {html.escape(name)}\n"
-            txt = tr["draw_res"].format(time=draw_data["time"], total=draw_data["total"], amt=draw_data.get("amount", 2.0), winners=winners_text)
-        await edit_msg(chat_id, msg_id, txt, markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=user_id)
-        return
-
-    if data == "menu_support":
-        if user_id in active_tickets or user_id in pending_tickets:
-            await edit_msg(chat_id, msg_id, tr["sup_pending"], markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=user_id)
-            return
-        user_states[user_id] = {"state": "wait_for_support"}
-        await edit_msg(chat_id, msg_id, tr["sup_ask"], markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=user_id)
+            return await answer_cb(callback.id, "This game has already ended.", show_alert=True)
+        if uid != sess.get("turn_uid"):
+            return await answer_cb(callback.id, "It's not your turn right now!", show_alert=True)
+        if sess.get("rolling"):
+            return await answer_cb(callback.id, "Already rolling, please wait...", show_alert=False)
+        await answer_cb(callback.id, show_alert=False)
+        asyncio.create_task(handle_roll_button(sess, uid, order, reply_to_id=msg_id))
         return
 
     if data.startswith("rain_join_"):
         event_id = data.split("_")[2]
-        if await is_bot_banned(user_id):
-            await answer_cb(callback_query.id, text="Bot-banned accounts cannot participate in rain events.", show_alert=True)
-            return
         event = await rain_db.find_one({"_id": event_id})
         if not event:
-            await answer_cb(callback_query.id, text="This rain event has already ended!", show_alert=True)
-            return
-        if user_id in event.get("participants", []):
-            await answer_cb(callback_query.id, text="You are already participating!", show_alert=True)
-            return
+            return await answer_cb(callback.id, "This rain event has ended!", show_alert=True)
+        if uid in event.get("participants", []):
+            return await answer_cb(callback.id, "You have already joined this rain event!", show_alert=True)
+
         min_msgs = event.get("min_msgs", 0)
-        min_turnover = float(event.get("min_turnover", 0.0))
+        min_turnover = event.get("min_turnover", 0.0)
         today = str(datetime.date.today())
-        res = await activity_db.aggregate([
-            {"$match": {"user_id": user_id, "group_id": event["chat_id"], "date": today}},
+
+        user_act = await activity_db.aggregate([
+            {"$match": {"user_id": uid, "group_id": event["chat_id"], "date": today}},
             {"$group": {"_id": None, "total": {"$sum": "$message_count"}}}
         ]).to_list(1)
-        user_msgs = res[0]["total"] if res else 0
-        if user_msgs < min_msgs:
-            await answer_cb(callback_query.id, text=f"You need at least {min_msgs} daily messages! Current: {user_msgs}", show_alert=True)
-            return
-        u_doc = await get_or_create_user(user_id, callback_query.from_user)
-        user_turnover = float(u_doc.get("daily_coin_wagered", 0.0)) if u_doc.get("last_wager_date") == today else 0.0
-        if user_turnover < min_turnover:
-            await answer_cb(callback_query.id, text=f"You need at least {usd(min_turnover)} daily coin turnover! Current: {usd(user_turnover)}", show_alert=True)
-            return
-        await rain_db.update_one({"_id": event_id}, {"$addToSet": {"participants": user_id}})
-        await answer_cb(callback_query.id, text="You have joined the Rain Event!", show_alert=True)
+        user_msg_count = user_act[0]["total"] if user_act else 0
+
+        u_doc = await get_or_create_user(uid, callback.from_user)
+        daily_turn = float(u_doc.get("daily_coin_wagered", 0.0)) if u_doc.get("last_wager_date") == today else 0.0
+
+        if user_msg_count < min_msgs:
+            return await answer_cb(callback.id, f"You need {min_msgs} daily messages in this group! (Current: {user_msg_count})", show_alert=True)
+        if daily_turn < min_turnover:
+            return await answer_cb(callback.id, f"You need {usd(min_turnover)} daily coin turnover! (Current: {usd(daily_turn)})", show_alert=True)
+
+        await rain_db.update_one({"_id": event_id}, {"$addToSet": {"participants": uid}})
+        await answer_cb(callback.id, "You have joined the rain event!", show_alert=False)
         return
 
-    if data == "wd_method_redcube":
-        st = user_states.get(user_id)
-        if not st or st.get("state") != "wait_for_method":
-            return
-        user_states[user_id] = {"state": "wait_for_address", "amount": st["amount"], "method": "Redcube Wallet"}
-        await edit_msg(chat_id, msg_id, f"{pe('🏦')} <b>Method: Redcube Wallet</b>\n\nPlease enter your <b>Redcube Wallet address / details</b>:", markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=user_id)
+    if data == "check_fsub":
+        if await pass_fsub(client, callback):
+            await answer_cb(callback.id, "Verified! Welcome.", show_alert=False)
+            user = await get_or_create_user(uid, callback.from_user)
+            lang = await get_lang(uid)
+            welcome_head = TR[lang]["welcome_head"].format(name=html.escape(user["name"]))
+            await send_msg(uid, welcome_head)
+            welcome_body = TR[lang]["welcome"].format(tag=REQUIRED_USERNAME_TAG, link=user.get("bio_link") or "No Link Generated")
+            await edit_msg(chat_id, msg_id, welcome_body, markup=get_main_menu(lang), disable_web_page_preview=True, owner_id=uid)
+        else:
+            await answer_cb(callback.id, "You haven't joined both chats yet!", show_alert=True)
         return
 
-    if data.startswith("tkt_acc_"):
+    owner = msg_owner.get((chat_id, msg_id))
+    if owner and owner != uid and not await is_admin(uid):
+        lang = await get_lang(uid)
+        return await answer_cb(callback.id, TR[lang]["not_your_btn"], show_alert=True)
+
+    await answer_cb(callback.id, show_alert=False)
+
+    if data.startswith("lang_"):
+        l = data.split("_")[1]
+        if l in TR:
+            await users_db.update_one({"user_id": uid}, {"$set": {"lang": l}}, upsert=True)
+            user_langs[uid] = l
+            await edit_msg(chat_id, msg_id, TR[l]["lang_set"], markup=get_main_menu(l), owner_id=uid)
+        return
+
+    lang = await get_lang(uid)
+    tr = TR.get(lang, TR["en"])
+    if data == "menu_main":
+        user = await get_or_create_user(uid, callback.from_user)
+        welcome_body = tr["welcome"].format(tag=REQUIRED_USERNAME_TAG, link=user.get("bio_link") or "No Link Generated")
+        await edit_msg(chat_id, msg_id, welcome_body, markup=get_main_menu(lang), disable_web_page_preview=True, owner_id=uid)
+    elif data == "menu_lang":
+        btns = kb([("English", "lang_en", "primary", "🇬🇧"), ("Русский", "lang_ru", "danger", "🇷🇺")], [("Hindi", "lang_hi", "success", "🇮🇳")], [(tr["btn_back"], "menu_main", "danger", "🔙")])
+        await edit_msg(chat_id, msg_id, "Select language:", markup=btns, owner_id=uid)
+    elif data == "menu_verify":
+        user_data = await get_or_create_user(uid, callback.from_user)
+        try:
+            chat_info = await asyncio.wait_for(app.get_chat(uid), timeout=5)
+        except Exception:
+            chat_info = None
+        full_name = f"{callback.from_user.first_name or ''} {callback.from_user.last_name or ''}".lower()
+        name_ok = REQUIRED_USERNAME_TAG.lower() in full_name
+        bio_link = (user_data.get("bio_link") or "").strip()
+        bio_ok = bool(bio_link and chat_info and bio_link in (chat_info.bio or ""))
+        if name_ok and bio_ok:
+            await users_db.update_one({"user_id": uid}, {"$set": {"verified": True}})
+            await edit_msg(chat_id, msg_id, tr["verify_ok"], markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=uid)
+        else:
+            await edit_msg(chat_id, msg_id, tr["verify_fail"].format(tag=REQUIRED_USERNAME_TAG), markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=uid)
+    elif data == "menu_affiliate":
+        conf = await get_config()
+        if not conf.get("affiliate_enabled", True):
+            return await edit_msg(chat_id, msg_id, tr["affiliate_disabled"], markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=uid)
+        user = await get_or_create_user(uid, callback.from_user)
+        invite_link = user.get("affiliate_link")
+        if not invite_link:
+            try:
+                invite = await asyncio.wait_for(
+                    app.create_chat_invite_link(TRACK_GROUP_ID, name=f"Affiliate_{uid}", creates_join_request=True),
+                    timeout=5
+                )
+                invite_link = invite.invite_link
+                await users_db.update_one({"user_id": uid}, {"$set": {"affiliate_link": invite_link}})
+            except Exception:
+                return await edit_msg(chat_id, msg_id, f"{pe('❌')} Error creating link.", markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=uid)
+        markup = kb([("Affiliate Status", "menu_aff_stats", "primary", "📊")], [(tr["btn_back"], "menu_main", "danger", "🔙")])
+        await edit_msg(chat_id, msg_id, tr["affiliate_link"].format(link=invite_link), markup=markup, disable_web_page_preview=True, owner_id=uid)
+    elif data == "menu_aff_stats":
+        user = await get_or_create_user(uid, callback.from_user)
+        conf = await get_config()
+        real_cnt = len(user.get("affiliates", []))
+        left_cnt = len(user.get("left_affiliates", []))
+        fake_cnt = len(user.get("fake_affiliates", []))
+        text = tr["affiliate_stats"].format(real=real_cnt, left=left_cnt, fake=fake_cnt, reward=conf.get("affiliate_reward", 3.0), req=conf.get("affiliate_req", 100))
+        markup = kb([("Affiliate Link", "menu_affiliate", "primary", "⛓️")], [(tr["btn_back"], "menu_main", "danger", "🔙")])
+        await edit_msg(chat_id, msg_id, text, markup=markup, owner_id=uid)
+    elif data == "menu_leaderboard":
+        text = await generate_new_leaderboard("message")
+        btns = kb([(tr["btn_coins"], "ldb_coins", "primary", "🪙"), (tr["btn_messages"], "ldb_messages", "success", "💬")], [(tr["btn_back"], "menu_main", "danger", "🔙")])
+        await edit_msg(chat_id, msg_id, text, markup=btns, disable_web_page_preview=True, owner_id=uid)
+    elif data in ["ldb_coins", "ldb_messages"]:
+        metric = "coin" if data == "ldb_coins" else "message"
+        text = await generate_new_leaderboard(metric)
+        is_private = (chat_id > 0)
+        row1 = [(tr["btn_coins"], "ldb_coins", "primary", "🪙"), (tr["btn_messages"], "ldb_messages", "success", "💬")]
+        btns = kb(row1, [(tr["btn_back"], "menu_main", "danger", "🔙")]) if is_private else kb(row1)
+        await edit_msg(chat_id, msg_id, text, markup=btns, disable_web_page_preview=True, owner_id=uid)
+    elif data == "menu_draw":
+        conf = await get_config()
+        if not conf.get("draw_enabled", True):
+            return await edit_msg(chat_id, msg_id, f"{pe('⚠️')} <b>Draw now disabled, soon coming.</b>", markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=uid)
+        draw_data = await config_db.find_one({"_id": "latest_draw"})
+        if not draw_data or not draw_data.get("winners"):
+            return await edit_msg(chat_id, msg_id, tr["draw_none"], markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=uid)
+        winners_text = ""
+        for i, wid in enumerate(draw_data["winners"], 1):
+            u_doc = await users_db.find_one({"user_id": wid})
+            name = await fetch_real_name(wid, u_doc.get("name") if u_doc else None)
+            winners_text += f"{i}. {html.escape(name)}\n"
+        text = tr["draw_res"].format(time=draw_data["time"], total=draw_data["total"], amt=draw_data.get("amount", 2.0), winners=winners_text or "None\n")
+        await edit_msg(chat_id, msg_id, text, markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), disable_web_page_preview=True, owner_id=uid)
+    elif data == "menu_support":
+        if uid in active_tickets or uid in pending_tickets:
+            return await edit_msg(chat_id, msg_id, tr["sup_pending"], markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=uid)
+        user_states[uid] = {"state": "wait_for_support"}
+        await edit_msg(chat_id, msg_id, tr["sup_ask"], markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=uid)
+    elif data == "wd_method_redcube":
+        state = user_states.get(uid)
+        if not state or state.get("state") != "wait_for_method":
+            return
+        amount = state["amount"]
+        user_states[uid] = {"state": "wait_for_wallet", "amount": amount, "method": "Redcube Wallet"}
+        await edit_msg(chat_id, msg_id, f"{pe('🏦')} <b>Method:</b> Redcube Wallet\n{pe('💰')} <b>Amount:</b> {usd(amount)}\n\nPlease enter your <b>Redcube Wallet address</b>:", markup=kb([(tr["btn_back"], "menu_main", "danger", "🔙")]), owner_id=uid)
+    elif data.startswith("tkt_acc_"):
+        if not await is_admin(uid):
+            return
         target_uid = int(data.split("_")[2])
-        if not await is_admin(user_id):
-            return
         if target_uid in active_tickets:
-            await answer_cb(callback_query.id, text="Already accepted by another admin.", show_alert=True)
-            return
-        tkt_info = pending_tickets.pop(target_uid, None)
-        tkt_id = tkt_info["tkt_id"] if tkt_info else "TKT"
-        active_tickets[user_id] = target_uid
-        active_tickets[target_uid] = user_id
-        for a_id, a_mid in admin_ticket_msgs.get(target_uid, []):
+            return await edit_msg(chat_id, msg_id, f"{pe('⚠️')} Ticket already accepted by another admin.")
+        tkt_data = pending_tickets.pop(target_uid, None)
+        tkt_num = tkt_data["tkt_num"] if tkt_data else "N/A"
+        active_tickets[uid] = target_uid
+        active_tickets[target_uid] = uid
+        t_lang = await get_lang(target_uid)
+        await send_msg(target_uid, TR[t_lang]["tkt_joined"])
+        await send_msg(chat_id, f"{pe('✅')} Accepted Ticket #{tkt_num} with user <code>{target_uid}</code>. Send messages directly to chat. Type /close to end.")
+        for a_id, m_id in admin_ticket_msgs.pop(target_uid, []):
             try:
-                await edit_msg(a_id, a_mid, f"{pe('✅')} Ticket <b>{tkt_id}</b> accepted by admin <code>{user_id}</code>.")
+                await edit_msg(a_id, m_id, f"{pe('✅')} <b>Ticket #{tkt_num} Accepted</b> by admin <code>{uid}</code>.")
             except Exception:
                 pass
-        admin_ticket_msgs.pop(target_uid, None)
-        await send_msg(user_id, f"{pe('✅')} Connected to user <code>{target_uid}</code> for ticket <b>{tkt_id}</b>. Send /close when done.")
+    elif data.startswith("tkt_rej_"):
+        if not await is_admin(uid):
+            return
+        target_uid = int(data.split("_")[2])
+        tkt_data = pending_tickets.pop(target_uid, None)
+        tkt_num = tkt_data["tkt_num"] if tkt_data else "N/A"
+        t_lang = await get_lang(target_uid)
         try:
-            t_lang = await get_lang(target_uid)
-            await send_msg(target_uid, TR[t_lang]["tkt_joined"])
+            await send_msg(target_uid, TR[t_lang]["tkt_rejected"].format(tkt=tkt_num))
         except Exception:
             pass
-        return
-
-    if data.startswith("tkt_rej_"):
-        target_uid = int(data.split("_")[2])
-        if not await is_admin(user_id):
-            return
-        tkt_info = pending_tickets.pop(target_uid, None)
-        tkt_id = tkt_info["tkt_id"] if tkt_info else "TKT"
-        for a_id, a_mid in admin_ticket_msgs.get(target_uid, []):
+        for a_id, m_id in admin_ticket_msgs.pop(target_uid, []):
             try:
-                await edit_msg(a_id, a_mid, f"{pe('❌')} Ticket <b>{tkt_id}</b> rejected by admin <code>{user_id}</code>.")
+                await edit_msg(a_id, m_id, f"{pe('❌')} <b>Ticket #{tkt_num} Rejected</b> by admin <code>{uid}</code>.")
             except Exception:
                 pass
-        admin_ticket_msgs.pop(target_uid, None)
-        try:
-            t_lang = await get_lang(target_uid)
-            await send_msg(target_uid, TR[t_lang]["tkt_rejected"].format(tkt=tkt_id))
-        except Exception:
-            pass
-        return
-
-    if data.startswith("wd_app_"):
+    elif data.startswith("wd_app_tx_"):
+        if not await is_admin(uid):
+            return
+        target_uid = int(data.split("_")[3])
+        if target_uid not in pending_withdrawals:
+            return await edit_msg(chat_id, msg_id, f"{pe('⚠️')} Request already handled.")
+        user_states[uid] = {"state": "wait_for_tx_link", "target_uid": target_uid}
+        await send_msg(chat_id, f"Please enter the <b>Transaction Link</b> for user <code>{target_uid}</code>:")
+    elif data.startswith("wd_app_"):
+        if not await is_admin(uid):
+            return
         target_uid = int(data.split("_")[2])
-        if not await is_admin(user_id):
+        wd_info = pending_withdrawals.pop(target_uid, None)
+        if not wd_info:
+            return await edit_msg(chat_id, msg_id, f"{pe('⚠️')} Request already handled.")
+        t_lang = await get_lang(target_uid)
+        await send_msg(target_uid, f"{pe('✅')} <b>Withdrawal Approved!</b>\n\nAmount: <b>{usd(wd_info['amount'])}</b>\nYour payout has been processed.")
+        done_admin_text = (
+            f"{pe('✅')} <b>Withdrawal Approved</b>\n\n"
+            f"{pe('👤')} <b>User ID:</b> <code>{target_uid}</code>\n"
+            f"{pe('💰')} <b>Amount:</b> {usd(wd_info['amount'])}"
+        )
+        await _update_all_admin_wd_panels(wd_info, done_admin_text)
+    elif data.startswith("wd_rej_ref_"):
+        if not await is_admin(uid):
             return
+        target_uid = int(data.split("_")[3])
         if target_uid not in pending_withdrawals:
-            await answer_cb(callback_query.id, text="Already processed.", show_alert=True)
+            return await edit_msg(chat_id, msg_id, f"{pe('⚠️')} Request already handled.")
+        user_states[uid] = {"state": "wait_for_rej_reason", "target_uid": target_uid, "refund": True}
+        await send_msg(chat_id, f"Please enter the <b>Rejection Reason</b> (User <code>{target_uid}</code> WILL be refunded):")
+    elif data.startswith("wd_rej_noref_"):
+        if not await is_admin(uid):
             return
-        user_states[user_id] = {"state": "wait_for_tx_link", "target_uid": target_uid}
-        await send_msg(user_id, f"{pe('✏️')} Please send the <b>Transaction Link / Hash</b> for withdrawal of user <code>{target_uid}</code>:")
-        return
-
-    if data.startswith("wd_rej_ref_") or data.startswith("wd_rej_noref_"):
-        refund = data.startswith("wd_rej_ref_")
-        target_uid = int(data.split("_")[3 if refund else 3])
-        if not await is_admin(user_id):
-            return
+        target_uid = int(data.split("_")[3])
         if target_uid not in pending_withdrawals:
-            await answer_cb(callback_query.id, text="Already processed.", show_alert=True)
-            return
-        user_states[user_id] = {"state": "wait_for_rej_reason", "target_uid": target_uid, "refund": refund}
-        await send_msg(user_id, f"{pe('✏️')} Please enter the <b>Reason for Rejection</b> for user <code>{target_uid}</code>:")
-        return
+            return await edit_msg(chat_id, msg_id, f"{pe('⚠️')} Request already handled.")
+        user_states[uid] = {"state": "wait_for_rej_reason", "target_uid": target_uid, "refund": False}
+        await send_msg(chat_id, f"Please enter the <b>Rejection Reason</b> (User <code>{target_uid}</code> will NOT be refunded):")
 
 
-# ================= WEB SERVER FOR AUTO WEB APP VERIFICATION =================
-VERIFY_APP_HTML = """<!DOCTYPE html>
+# ================= AUTO-VERIFY WEB APP + API SERVER =================
+VERIFY_WEBAPP_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -5846,6 +5749,8 @@ VERIFY_APP_HTML = """<!DOCTYPE html>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     body {
+      margin: 0;
+      padding: 24px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: #0f172a;
       color: #f8fafc;
@@ -5853,169 +5758,263 @@ VERIFY_APP_HTML = """<!DOCTYPE html>
       align-items: center;
       justify-content: center;
       min-height: 100vh;
-      margin: 0;
-      padding: 20px;
       box-sizing: border-box;
     }
     .card {
+      width: 100%;
+      max-width: 400px;
       background: #1e293b;
       border: 1px solid #334155;
       border-radius: 16px;
-      padding: 28px 24px;
-      max-width: 380px;
-      width: 100%;
+      padding: 24px;
       text-align: center;
       box-shadow: 0 12px 30px rgba(0,0,0,0.35);
     }
-    .status {
-      margin-top: 12px;
-      font-size: 15px;
-      line-height: 1.5;
-      color: #cbd5e1;
+    .badge {
+      display: inline-block;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(59, 130, 246, 0.18);
+      color: #93c5fd;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 14px;
     }
-    .ok { color: #4ade80; font-weight: 600; }
-    .err { color: #f87171; font-weight: 600; }
+    h2 { margin: 0 0 8px; font-size: 20px; }
+    p { margin: 0 0 16px; font-size: 14px; color: #cbd5e1; line-height: 1.5; }
+    .status {
+      padding: 12px;
+      border-radius: 10px;
+      background: #0f172a;
+      font-size: 14px;
+      margin-bottom: 14px;
+      word-break: break-word;
+    }
+    .ok { color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.35); }
+    .err { color: #f87171; border: 1px solid rgba(248, 113, 113, 0.35); }
+    button {
+      width: 100%;
+      padding: 12px 16px;
+      border: none;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      background: #22c55e;
+      color: #052e16;
+    }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
   </style>
 </head>
 <body>
   <div class="card">
-    <h2 id="title">Verifying Account...</h2>
-    <p id="status" class="status">Please wait a moment while we verify your session automatically.</p>
+    <div class="badge">Auto Verification</div>
+    <h2>Verifying Account</h2>
+    <p>Verifying your Telegram session automatically...</p>
+    <div id="statusBox" class="status">Checking session...</div>
+    <button id="retryBtn" onclick="runVerify()" disabled>Verified</button>
   </div>
+
   <script>
-    (async function () {
-      const tgApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-      if (tgApp) {
-        tgApp.ready();
-        tgApp.expand();
-      }
-      const params = new URLSearchParams(window.location.search);
-      const uidParam = params.get("uid");
+    const tgApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    if (tgApp) {
+      tgApp.ready();
+      tgApp.expand();
+    }
+    const params = new URLSearchParams(window.location.search);
+    const fallbackUid = params.get("uid") || "";
+
+    async function runVerify() {
+      const box = document.getElementById("statusBox");
+      const btn = document.getElementById("retryBtn");
+      btn.disabled = true;
+      box.className = "status";
+      box.textContent = "Verifying...";
+
       const initData = tgApp ? (tgApp.initData || "") : "";
-      const titleEl = document.getElementById("title");
-      const statusEl = document.getElementById("status");
+      const tgUser = (tgApp && tgApp.initDataUnsafe && tgApp.initDataUnsafe.user) ? tgApp.initDataUnsafe.user : null;
 
       try {
-        const resp = await fetch("/api/auto-verify", {
+        const resp = await fetch("/api/verify-ip", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ initData: initData, uid: uidParam })
+          body: JSON.stringify({
+            init_data: initData,
+            user_id: tgUser && tgUser.id ? tgUser.id : (fallbackUid ? Number(fallbackUid) : null),
+            user: tgUser
+          })
         });
         const data = await resp.json();
         if (resp.ok && data.ok) {
-          titleEl.innerHTML = "<span class='ok'>Verified</span>";
-          statusEl.textContent = "Your account has been verified automatically. You can return to Telegram.";
-          if (tgApp) {
-            setTimeout(() => {
-              try { tgApp.close(); } catch (e) {}
-            }, 900);
-          }
+          box.className = "status ok";
+          box.textContent = "Verified! Your account is now verified.";
+          btn.textContent = "Verified";
+          btn.disabled = false;
+          setTimeout(() => {
+            if (tgApp) tgApp.close();
+          }, 900);
         } else {
-          titleEl.innerHTML = "<span class='err'>Verification Failed</span>";
-          statusEl.textContent = data.error || "Please open this page directly from the Verify button inside Telegram.";
+          box.className = "status err";
+          box.textContent = data.error || "Could not verify automatically. Open from the bot's Verify button.";
+          btn.textContent = "Retry";
+          btn.disabled = false;
         }
-      } catch (err) {
-        titleEl.innerHTML = "<span class='err'>Connection Error</span>";
-        statusEl.textContent = "Could not reach verification server. Please try again.";
+      } catch (e) {
+        box.className = "status err";
+        box.textContent = "Network error while verifying.";
+        btn.textContent = "Retry";
+        btn.disabled = false;
       }
-    })();
+    }
+
+    runVerify();
   </script>
 </body>
 </html>
 """
 
 
-async def handle_verify_app_page(request: web.Request) -> web.Response:
-    return web.Response(text=VERIFY_APP_HTML, content_type="text/html")
+async def verify_webapp_page(request: web.Request) -> web.Response:
+    return web.Response(text=VERIFY_WEBAPP_HTML, content_type="text/html")
 
 
-async def handle_api_auto_verify(request: web.Request) -> web.Response:
+async def verify_ip_api(request: web.Request) -> web.Response:
     try:
         payload = await request.json()
     except Exception:
-        payload = {}
+        return web.json_response({"ok": False, "error": "Invalid JSON"}, status=400)
 
-    init_data = (payload.get("initData") or "").strip()
-    uid_raw = payload.get("uid")
-    fallback_uid = int(uid_raw) if str(uid_raw or "").isdigit() else None
+    init_data = (payload.get("init_data") or "").strip()
+    raw_uid = payload.get("user_id")
+    fallback_uid = int(raw_uid) if str(raw_uid or "").isdigit() else None
 
     valid, verified_uid, u_obj = verify_telegram_webapp_init_data(init_data, fallback_uid=fallback_uid)
     if not valid or not verified_uid:
-        return web.json_response({"ok": False, "error": "Invalid or missing Telegram Web App signature."}, status=401)
+        return web.json_response({"ok": False, "error": "Invalid or missing Telegram WebApp signature"}, status=401)
 
-    ip_addr = get_client_ip(request)
-    full_name = (u_obj.get("first_name") or "User") + (f" {u_obj['last_name']}" if u_obj.get("last_name") else "")
+    client_ip = get_client_ip(request)
+    full_name = (u_obj.get("first_name") or "").strip()
+    if u_obj.get("last_name"):
+        full_name += f" {u_obj['last_name'].strip()}"
+    full_name = full_name or "User"
 
-    existing_doc = await users_db.find_one({"user_id": verified_uid})
-    was_already_verified = bool(existing_doc and existing_doc.get("ip_verified") is True)
-    alt_docs = await find_linked_alt_accounts(verified_uid, existing_doc) if (not was_already_verified and ip_addr != "unknown") else []
+    existing_doc = await users_db.find_one({"user_id": verified_uid}) or {}
+    v_doc = await verified_users_db.find_one({"user_id": verified_uid}) or {}
+    alt_docs = await find_linked_alt_accounts(verified_uid, existing_doc)
 
-    await set_ip_verified_db(verified_uid, ip_addr=ip_addr, name=full_name)
-    await mark_verify_prompts_verified(verified_uid)
+    prompt_chat_id = v_doc.get("verify_msg_chat_id")
+    prompt_msg_id = v_doc.get("verify_msg_message_id")
+    if not (prompt_chat_id and prompt_msg_id):
+        for (c_id, u_id), m_id in list(active_verify_prompt_msg.items()):
+            if u_id == verified_uid and c_id == verified_uid:
+                prompt_chat_id, prompt_msg_id = c_id, m_id
+                break
 
-    if not was_already_verified and ip_addr != "unknown" and alt_docs:
-        asyncio.create_task(alert_admins_alt_ip(verified_uid, u_obj, ip_addr, alt_docs))
+    await mark_user_verified_in_db(
+        verified_uid,
+        client_ip=client_ip,
+        name=full_name,
+        prompt_chat_id=prompt_chat_id,
+        prompt_msg_id=prompt_msg_id,
+    )
+    active_verify_prompt_msg.pop((verified_uid, verified_uid), None)
 
-    return web.json_response({"ok": True, "user_id": verified_uid})
+    if alt_docs:
+        asyncio.create_task(alert_admins_alt_ip(verified_uid, u_obj, client_ip, alt_docs))
+
+    verified_msg_text = (
+        f"{pe('✅')} <b>Verified</b>\n\n"
+        f"{pe('🛡')} Your account is now verified."
+    )
+    if prompt_chat_id and prompt_msg_id:
+        try:
+            await tg(
+                "editMessageText",
+                retries=0,
+                chat_id=int(prompt_chat_id),
+                message_id=int(prompt_msg_id),
+                text=verified_msg_text,
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+        except Exception:
+            await send_msg(verified_uid, verified_msg_text)
+    else:
+        await send_msg(verified_uid, verified_msg_text)
+
+    if not await is_bot_banned(verified_uid):
+        try:
+            u_after = await get_or_create_user(verified_uid, None)
+            lang = await get_lang(verified_uid)
+            welcome_body = TR[lang]["welcome"].format(
+                tag=REQUIRED_USERNAME_TAG,
+                link=u_after.get("bio_link") or "No Link Generated"
+            )
+            await send_msg(
+                verified_uid,
+                welcome_body,
+                markup=get_main_menu(lang),
+                disable_web_page_preview=True,
+                owner_id=verified_uid
+            )
+        except Exception:
+            pass
+
+    return web.json_response({"ok": True, "user_id": verified_uid, "verified": True})
 
 
-async def handle_healthz(request: web.Request) -> web.Response:
-    return web.Response(text="OK")
+async def health_check(request: web.Request) -> web.Response:
+    return web.Response(text="OK", status=200)
 
 
 async def start_web_server():
+    runner = web.AppRunner(None)
     app_web = web.Application()
-    app_web.router.add_get("/", handle_healthz)
-    app_web.router.add_get("/healthz", handle_healthz)
-    app_web.router.add_get("/verify-app", handle_verify_app_page)
-    app_web.router.add_post("/api/auto-verify", handle_api_auto_verify)
-
+    app_web.router.add_get("/", health_check)
+    app_web.router.add_get("/health", health_check)
+    app_web.router.add_get("/verify-app", verify_webapp_page)
+    app_web.router.add_post("/api/verify-ip", verify_ip_api)
     runner = web.AppRunner(app_web)
     await runner.setup()
-    port = int(os.environ.get("PORT", 8080))
+    port = int(os.environ.get("PORT", "8080"))
     site = web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
-    print(f"🌐 Web server listening on port {port} (/verify-app, /api/auto-verify)")
+    print(f"🌐 Web Server started on port {port} (/verify-app, /api/verify-ip)")
 
 
-# ================= MAIN EXECUTION =================
+# ================= MAIN ENTRY POINT =================
 async def main():
-    global BOT_USERNAME, BOT_ID
-    await ensure_indexes()
     await start_web_server()
+    await load_verified_cache()
     await app.start()
+    await _ensure_bot_identity(app)
 
     try:
-        me = await app.get_me()
-        if me:
-            BOT_ID = me.id
-            BOT_USERNAME = me.username or ""
-            print(f"🤖 Bot started as @{BOT_USERNAME} (ID: {BOT_ID})")
-    except Exception as e:
-        print(f"[get_me warning]: {e}")
+        for g_id in [TRACK_GROUP_ID]:
+            try:
+                await asyncio.wait_for(app.get_chat(g_id), timeout=5)
+                print(f"✅ Bot connected to group {g_id}")
+            except Exception as e:
+                print(f"⚠️ Warning checking group {g_id}: {e}")
+    except Exception:
+        pass
 
-    await get_config()
     asyncio.create_task(sync_existing_group_members_to_db(app))
-
-    active_gws = await giveaways_db.find({"status": "active"}).to_list(length=None)
-    for g in active_gws:
-        start_giveaway_countdown(g["_id"])
-
-    asyncio.create_task(sweeper())
     asyncio.create_task(background_verification_check())
+    asyncio.create_task(sweeper())
     asyncio.create_task(weekly_race_timer_task())
     asyncio.create_task(weekly_refferal_race_timer_task())
 
-    print("🚀 Bot is running smoothly!")
-    await idle()
+    active_gws = await giveaways_db.find({"status": "active"}).to_list(length=None)
+    for gw in active_gws:
+        start_giveaway_countdown(gw["_id"])
 
-    for task in list(giveaway_tasks.values()):
-        if not task.done():
-            task.cancel()
-    if HTTP_SESSION and not HTTP_SESSION.closed:
-        await HTTP_SESSION.close()
-    await app.stop()
+    print("🤖 Tracker Bot & Full Casino Engine is running cleanly...")
+    await idle()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        loop.run_until_complete(main())
+    except KeyboardInterrupt:
+        print("🛑 Bot stopped.")
