@@ -5011,11 +5011,8 @@ async def private_text_handler(client: Client, message: Message):
             panel_done_txt = (
                 f"{pe('✅')} <b>WITHDRAW APPROVED</b>\n\n"
                 f"• <b>Approved By:</b> {approver_tag}\n"
-                f"• <b>User:</b> <a href='tg://user?id={wd_info.get('user_name') and target_uid or target_uid}'>{wd_info.get('user_name', 'User')}</a> (<code>{target_uid}</code>)\n"
                 f"• <b>Amount:</b> ${usd(amount)}\n"
                 f"• <b>Method:</b> {wd_info.get('method', 'N/A')}\n"
-                f"• <b>Address:</b> <code>{wd_info.get('address', 'N/A')}</code>\n"
-                f"• <b>Tx Link:</b> {tx_link}"
             )
             await _update_all_admin_wd_panels(wd_info, panel_done_txt)
             await send_msg(message.chat.id, f"{pe('✅')} Withdrawal approved by {approver_tag} for user <code>{target_uid}</code>!", reply_to=message.id)
