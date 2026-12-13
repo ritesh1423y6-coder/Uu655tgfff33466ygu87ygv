@@ -1390,17 +1390,22 @@ async def plinko_cmd(client: Client, message: Message):
     if not message.from_user:
         return
     uid = message.from_user.id
-    is_private = (message.chat.type == enums.ChatType.PRIVATE)
-    if not is_private and not await is_admin(uid) and not await is_group_authorized(message.chat.id):
-        return
     await get_or_create_user(uid, message.from_user)
-    webapp_url = f"{WEBAPP_BASE_URL}/plinko-app?uid={uid}"
+    is_private = (message.chat.type == enums.ChatType.PRIVATE)
+
+    if is_private:
+        webapp_url = f"{WEBAPP_BASE_URL}/plinko-app?uid={uid}"
+        markup = {"inline_keyboard": [[btn("Plinko", style="success", web_app_url=webapp_url)]]}
+    else:
+        bot_uname = BOT_USERNAME or (BOT_TOKEN.split(":")[0] if ":" in BOT_TOKEN else "Bot")
+        dm_url = f"https://t.me/{bot_uname}?start=plinko"
+        markup = {"inline_keyboard": [[btn("Play Plinko", style="success", url=dm_url)]]}
+
     text = (
         f"{pe('🎮')} <b>PLINKO WEB APP</b>\n\n"
         f"<b>Drop balls into the Plinko board and win multipliers using your Coins!</b>\n"
         f"<b>Tap the Plinko button below to launch the Web App.</b>"
     )
-    markup = {"inline_keyboard": [[btn("Plinko", style="success", icon="🎮", web_app_url=webapp_url)]]}
     await send_msg(message.chat.id, text, markup=markup, reply_to=message.id, owner_id=uid)
 
 
@@ -1411,19 +1416,23 @@ async def mines_cmd(client: Client, message: Message):
     if not message.from_user:
         return
     uid = message.from_user.id
-    is_private = (message.chat.type == enums.ChatType.PRIVATE)
-    if not is_private and not await is_admin(uid) and not await is_group_authorized(message.chat.id):
-        return
     await get_or_create_user(uid, message.from_user)
-    webapp_url = f"{WEBAPP_BASE_URL}/mines-app?uid={uid}"
+    is_private = (message.chat.type == enums.ChatType.PRIVATE)
+
+    if is_private:
+        webapp_url = f"{WEBAPP_BASE_URL}/mines-app?uid={uid}"
+        markup = {"inline_keyboard": [[btn("Mines", style="success", web_app_url=webapp_url)]]}
+    else:
+        bot_uname = BOT_USERNAME or (BOT_TOKEN.split(":")[0] if ":" in BOT_TOKEN else "Bot")
+        dm_url = f"https://t.me/{bot_uname}?start=mines"
+        markup = {"inline_keyboard": [[btn("Play Mines", style="success", url=dm_url)]]}
+
     text = (
         f"{pe('💣')} <b>MINES WEB APP</b>\n\n"
         f"<b>Uncover safe tiles, avoid hidden mines, and cash out multipliers with your Coins!</b>\n"
         f"<b>Tap the Mines button below to launch the Web App.</b>"
     )
-    markup = {"inline_keyboard": [[btn("Mines", style="success", icon="💣", web_app_url=webapp_url)]]}
     await send_msg(message.chat.id, text, markup=markup, reply_to=message.id, owner_id=uid)
-
 
 # ================= SAFE FORCE SUBSCRIBE & CHANNEL ADMIN LOGIC =================
 def _normalize_chat_ref(raw: str):
