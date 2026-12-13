@@ -1286,11 +1286,6 @@ async def duolb_cmd(client: Client, message: Message):
         txt += "<b>No active duos yet. Use /reqduo to start one!</b>"
     else:
         for idx, d in enumerate(top_duos, start=1):
-            u1, u2 = d["users"][0], d["users"][1]
-            d1 = await users_db.find_one({"user_id": u1}) or {}
-            d2 = await users_db.find_one({"user_id": u2}) or {}
-            n1 = html.escape(await fetch_real_name(u1, d1.get("name")))
-            n2 = html.escape(await fetch_real_name(u2, d2.get("name")))
             duo_name_str = html.escape(get_duo_group_name(d))
             xp_val = int(d.get("xp", 0) or 0)
             lvl, _, _ = _duo_level_from_xp(xp_val)
@@ -1299,7 +1294,7 @@ async def duolb_cmd(client: Client, message: Message):
             gold_tag = f" {pe('👑')}" if idx == 1 else ""
             prize_tag = f" — <b>{prizes[idx - 1]}</b>" if idx <= 3 else ""
             txt += (
-                f"<b>{idx}. {duo_name_str}{gold_tag}</b> ({n1} ♥ {n2})\n"
+                f"<b>{idx}. {duo_name_str}{gold_tag}</b>\n"
                 f"   <b>XP: {xp_val:,} · Lv.{lvl} · {streak}d · {pe('💎')}{rep}</b>{prize_tag}\n"
             )
     await send_msg(message.chat.id, txt, reply_to=message.id)
