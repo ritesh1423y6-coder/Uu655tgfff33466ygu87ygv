@@ -91,7 +91,7 @@ REQUIRED_USERNAME_TAG = "@redcube"
 FSUB_CHANNEL = "@redcube_en"
 GROUP_INVITE_LINK = "https://t.me/+2PY5iAWv_lBhZGQ8"
 WIN_LOG_CHANNEL_ID = int(os.environ.get("WIN_LOG_CHANNEL_ID", "-1003954075033"))
-BANNED_PROMOS = ["@raika", "@dices", "@booplay", "@axoms", "@BetHeisenGroup" , "@StarkCasiinoBot"]
+BANNED_PROMOS = ["@raika", "@dices", "@booplay", "@axoms", "@StarkCasiinoBot" , "@BetHeisenGroup"]
 CASINO_NAME = "@Redcube"
 RAIN_STICKER_PACK = "redcube_stickers"
 RAIN_MINI_APP_SHORT_NAME = os.environ.get("RAIN_MINI_APP_SHORT_NAME", "").strip()
@@ -3382,11 +3382,10 @@ async def top_cmd(client: Client, message: Message):
 
     txt = (
         f"{pe('🏆')} <b>DAILY TOP 10 LEADERBOARD</b>\n"
-        f"<b>Daily Rewards: 1st $4 · 2nd $3 · 3rd $2 · 4th $1 · 5th $1</b>\n"
-        f"<i>({TOP_MSGS_PER_POINT} daily messages = 1 Point)</i>\n\n"
+        f"<b>Daily Rewards: 1st $4 · 2nd $3 · 3rd $2 · 4th $1 · 5th $1</b>\n\n"
     )
     if not results:
-        txt += "<b>No daily messages recorded yet today. Start chatting!</b>"
+        txt += "<b>No activity recorded yet today. Start chatting!</b>"
     else:
         for idx, res in enumerate(results, start=1):
             uid = res["_id"]
@@ -3397,7 +3396,7 @@ async def top_cmd(client: Client, message: Message):
             name = html.escape(await fetch_real_name(uid, db_name))
             crown = f" {pe('👑')}" if idx == 1 else ""
             prize_tag = f" — <b>${int(TOP_DAILY_PRIZES[idx - 1])}</b>" if idx <= len(TOP_DAILY_PRIZES) else ""
-            txt += f"<b>{idx}. {name}{crown}</b> — <b>{pts} pts</b> (<code>{msgs}</code> msgs){prize_tag}\n"
+            txt += f"<b>{idx}. {name}{crown}</b> — <b>{pts} pts</b>{prize_tag}\n"
 
     await send_msg(message.chat.id, txt, reply_to=message.id)
 
