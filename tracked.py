@@ -91,19 +91,24 @@ REQUIRED_USERNAME_TAG = "@redcube"
 FSUB_CHANNEL = "@redcube_en"
 GROUP_INVITE_LINK = "https://t.me/+2PY5iAWv_lBhZGQ8"
 WIN_LOG_CHANNEL_ID = int(os.environ.get("WIN_LOG_CHANNEL_ID", "-1003954075033"))
-BANNED_PROMOS = ["@raika", "@dices", "@booplay", "@axoms", "casino"]
+BANNED_PROMOS = ["@raika", "@dices", "@booplay", "@axoms", "@BetHeisenGroup" , "@StarkCasiinoBot"]
 CASINO_NAME = "@Redcube"
+RAIN_STICKER_PACK = "redcube_stickers"
+RAIN_MINI_APP_SHORT_NAME = os.environ.get("RAIN_MINI_APP_SHORT_NAME", "").strip()
 
 BONUS_COOLDOWN_SECONDS = 4 * 3600  # 4 hours
 BASE_BONUS_COINS = 1500
 EXTRA_REF_COINS = 250
 VERIFY_PROMPT_COOLDOWN = 300  # 5 minutes cooldown so verification never spams
+TOP_MSGS_PER_POINT = 10  # 10 daily messages = 1 point
+TOP_DAILY_PRIZES = [4.0, 3.0, 2.0, 1.0, 1.0]  # 1st $4, 2nd $3, 3rd $2, 4th $1, 5th $1
 
 # ================= HTTP SESSION & GAME STATE =================
 HTTP_SESSION: aiohttp.ClientSession | None = None
 BOT_USERNAME: str = ""
 BOT_ID: int = 0
 _helper_rr_index: int = 0
+RAIN_STICKER_FILE_ID_CACHE: str | None = None
 
 matches: dict[str, dict] = {}
 user_match: dict[int, str] = {}
@@ -382,11 +387,38 @@ async def del_msg(chat_id: int, message_id: int):
         pass
 
 
+async def del_msg_later(chat_id: int, message_id: int, delay: int = 60):
+    await asyncio.sleep(delay)
+    await del_msg(chat_id, message_id)
+
+
 async def answer_cb(cb_id: str, text: str = None, show_alert: bool = True):
     try:
         await tg("answerCallbackQuery", callback_query_id=cb_id, text=text, show_alert=show_alert, retries=0)
     except Exception:
         pass
+
+
+async def get_rain_sticker_file_id() -> str | None:
+    global RAIN_STICKER_FILE_ID_CACHE
+    if RAIN_STICKER_FILE_ID_CACHE:
+        return RAIN_STICKER_FILE_ID_CACHE
+    try:
+        res = await tg("getStickerSet", name=RAIN_STICKER_PACK, retries=0)
+        stickers = res.get("stickers") or []
+        if not stickers:
+            return None
+        # Prefer sticker whose emoji matches rain/coin/money
+        rain_emojis = {"🌧", "⛈", "☔", "💰", "🪙", "💸", "🤑", "💧"}
+        for st in stickers:
+            if (st.get("emoji") or "") in rain_emojis and st.get("file_id"):
+                RAIN_STICKER_FILE_ID_CACHE = st["file_id"]
+                return RAIN_STICKER_FILE_ID_CACHE
+        RAIN_STICKER_FILE_ID_CACHE = stickers[0].get("file_id")
+        return RAIN_STICKER_FILE_ID_CACHE
+    except Exception as e:
+        print(f"[get_rain_sticker_file_id error]: {e}")
+        return None
 
 
 # ================= INITIALIZATION =================
@@ -636,7 +668,7 @@ TR = {
         "lang_set": f"{pe('✅')} Language set to English.",
         "verify_ok": f"{pe('✅')} <b>Verification Successful!</b> Your name and bio are now being tracked.",
         "verify_fail": f"{pe('❌')} <b>Verification Failed:</b>\nPlease ensure your name contains <code>{{tag}}</code> and your bio has the tracking link.",
-        "help": f"{pe('✏️')} <b>Available Commands:</b>\n/start - Open Menu\n/lang - Change Language\n/verify - Verify profile\n/affiliate - Get referral link\n/leaderboard - View Activity\n/bal - Check balance\n/bonus - Claim free coins\n/tip - Tip coins to a user\n/bj - Play Blackjack\n/plinko - Play Plinko Web App\n/mines - Play Mines Web App\n/duo - Show your duo card\n/reqduo - Request a duo\n/duolb - Weekly duo leaderboard\n/rep - Give daily rep to a duo\n/duoname - Set duo group name\n/duostyle - Change duo card style\n/unduo - End your duo\n/support - Contact support\n/close - Close active ticket\n/profile - View Stats",
+        "help": f"{pe('✏️')} <b>Available Commands:</b>\n/start - Open Menu\n/lang - Change Language\n/verify - Verify profile\n/affiliate - Get referral link\n/leaderboard - View Activity\n/top - Daily Top 10 Points & Prizes\n/bal - Check balance\n/bonus - Claim free coins\n/tip - Tip coins to a user\n/bj - Play Blackjack\n/plinko - Play Plinko Web App\n/mines - Play Mines Web App\n/duo - Show your duo card\n/reqduo - Request a duo\n/duolb - Weekly duo leaderboard\n/rep - Give daily rep to a duo\n/duoname - Set duo group name\n/duostyle - Change duo card style\n/unduo - End your duo\n/support - Contact support\n/close - Close active ticket\n/profile - View Stats",
         "affiliate_link": f"{pe('⛓️')} <b>Your Personal Affiliate Link:</b>\n{{link}}\n\nShare this to invite users. We automatically track valid invites.",
         "affiliate_stats": f"{pe('📊')} <b>Affiliate Stats:</b>\n{pe('👥')} Real Invites: {{real}}\n{pe('❌')} Left Members: {{left}}\n{pe('🤖')} Fake/Filtered: {{fake}}\n\n{pe('💡')} You get ${{reward}} for every {{req}} valid members.",
         "affiliate_disabled": f"{pe('⚠️')} <b>Affiliate system is currently disabled by admins.</b>",
@@ -672,7 +704,7 @@ TR = {
         "lang_set": f"{pe('✅')} Язык изменен на Русский.",
         "verify_ok": f"{pe('✅')} <b>Верификация пройдена!</b> Ваше имя и Bio отслеживаются.",
         "verify_fail": f"{pe('❌')} <b>Ошибка верификации:</b>\nУбедитесь, что ваше имя содержит <code>{{tag}}</code>, а в Bio есть ссылка.",
-        "help": f"{pe('✏️')} <b>Команды:</b>\n/start - Меню\n/lang - Сменить язык\n/verify - Верификация\n/affiliate - Реферальная ссылка\n/leaderboard - Таблица лидеров\n/bal - Баланс\n/bonus - Бесплатные монеты\n/tip - Перевод монет\n/bj - Блэкджек\n/support - Поддержка\n/close - Закрыть тикет\n/profile - Статистика",
+        "help": f"{pe('✏️')} <b>Команды:</b>\n/start - Меню\n/lang - Сменить язык\n/verify - Верификация\n/affiliate - Реферальная ссылка\n/leaderboard - Таблица лидеров\n/top - Топ 10 за день\n/bal - Баланс\n/bonus - Бесплатные монеты\n/tip - Перевод монет\n/bj - Блэкджек\n/support - Поддержка\n/close - Закрыть тикет\n/profile - Статистика",
         "affiliate_link": f"{pe('⛓️')} <b>Ваша реферальная ссылка:</b>\n{{link}}\n\nПоделитесь ею для приглашения. Мы автоматически учитываем валидных пользователей.",
         "affiliate_stats": f"{pe('📊')} <b>Статистика:</b>\n{pe('👥')} Реальные: {{real}}\n{pe('❌')} Покинули: {{left}}\n{pe('🤖')} Фейки: {{fake}}\n\n{pe('💡')} Вы получаете ${{reward}} за каждых {{req}} пользователей.",
         "affiliate_disabled": f"{pe('⚠️')} <b>Партнерская система в настоящее время отключена администраторами.</b>",
@@ -708,7 +740,7 @@ TR = {
         "lang_set": f"{pe('✅')} Language set to Hindi.",
         "verify_ok": f"{pe('✅')} <b>Verification Successful!</b> Your name and bio are now being tracked.",
         "verify_fail": f"{pe('❌')} <b>Verification Failed:</b>\nPlease ensure your name contains <code>{{tag}}</code> and your bio has the tracking link.",
-        "help": f"{pe('✏️')} <b>Available Commands:</b>\n/start - Open Menu\n/lang - Change Language\n/verify - Verify profile\n/affiliate - Get referral link\n/leaderboard - View Activity\n/bal - Check balance\n/bonus - Claim free coins\n/tip - Tip coins to a user\n/bj - Play Blackjack\n/plinko - Play Plinko Web App\n/mines - Play Mines Web App\n/duo - Show your duo card\n/reqduo - Request a duo\n/duolb - Weekly duo leaderboard\n/rep - Give daily rep to a duo\n/duoname - Set duo group name\n/duostyle - Change duo card style\n/unduo - End your duo\n/support - Contact support\n/close - Close active ticket\n/profile - View Stats",
+        "help": f"{pe('✏️')} <b>Available Commands:</b>\n/start - Open Menu\n/lang - Change Language\n/verify - Verify profile\n/affiliate - Get referral link\n/leaderboard - View Activity\n/top - Daily Top 10 Points & Prizes\n/bal - Check balance\n/bonus - Claim free coins\n/tip - Tip coins to a user\n/bj - Play Blackjack\n/plinko - Play Plinko Web App\n/mines - Play Mines Web App\n/duo - Show your duo card\n/reqduo - Request a duo\n/duolb - Weekly duo leaderboard\n/rep - Give daily rep to a duo\n/duoname - Set duo group name\n/duostyle - Change duo card style\n/unduo - End your duo\n/support - Contact support\n/close - Close active ticket\n/profile - View Stats",
         "affiliate_link": f"{pe('⛓️')} <b>Your Personal Affiliate Link:</b>\n{{link}}\n\nShare this to invite users. We automatically track valid invites.",
         "affiliate_stats": f"{pe('📊')} <b>Affiliate Stats:</b>\n{pe('👥')} Real Invites: {{real}}\n{pe('❌')} Left Members: {{left}}\n{pe('🤖')} Fake/Filtered: {{fake}}\n\n{pe('💡')} You get ${{reward}} for every {{req}} valid members.",
         "affiliate_disabled": f"{pe('⚠️')} <b>Affiliate system is currently disabled by admins.</b>",
@@ -1546,6 +1578,7 @@ async def mines_cmd(client: Client, message: Message):
     )
     await send_msg(message.chat.id, text, markup=markup, reply_to=message.id, owner_id=uid)
 
+
 # ================= SAFE FORCE SUBSCRIBE & CHANNEL ADMIN LOGIC =================
 def _normalize_chat_ref(raw: str):
     s = (raw or "").strip()
@@ -1846,7 +1879,6 @@ async def resolve_bj_dealer(uid: int, chat_id: int, msg_id: int, sess: dict):
         await finish_bj_game(uid, chat_id, msg_id, sess, "push", 1.0)
     else:
         await finish_bj_game(uid, chat_id, msg_id, sess, "lose", 0.0)
-
 
 # ================= AFFILIATE & MUTE HELPERS =================
 async def _iter_chat_members_safe(client: Client, chat_id: int):
@@ -2745,7 +2777,7 @@ async def finalize_giveaway(gw_id: str, cancelled: bool = False):
     await _send_or_update_admin_review(gw_id, admin_chat_id=admin_target)
 
 
-# ================= MATCH ENGINE =================
+# ================= MATCH ENGINE & SELF-ROLL HANDLER =================
 async def finish_match(sess: dict, payout_a: float, payout_b: float = 0.0, cashed_out: bool = False, reply_to_id: int = None):
     gid = sess["gid"]
     chat_id = sess["chat_id"]
@@ -2866,14 +2898,89 @@ async def evaluate_round(sess: dict, reply_to_id: int = None):
         sess["turn_uid"] = ua
         sess["last_action"] = time.time()
         sess["rolling"] = False
-        sent = await send_msg(chat_id, f"<b>{p1_mention}, your turn!</b> {game_pe(game)}", markup=turn_kb(sess, is_round_start=True), owner_id=ua, reply_to=reply_to_id)
+        sent = await send_msg(chat_id, f"<b>{p1_mention}, your turn!</b> {game_pe(game)}\n<i>Send {get_game_emo(game)} yourself or tap below:</i>", markup=turn_kb(sess, is_round_start=True), owner_id=ua, reply_to=reply_to_id)
         sess["prompt_msg_id"] = sent["message_id"] if sent else 0
     else:
         sess["turn_uid"] = ua
         sess["last_action"] = time.time()
         sess["rolling"] = False
-        sent = await send_msg(chat_id, f"{score_header}\n\n<b>{p1_mention}, your turn!</b> {game_pe(game)}", markup=turn_kb(sess, is_round_start=True), owner_id=ua, reply_to=reply_to_id)
+        sent = await send_msg(chat_id, f"{score_header}\n\n<b>{p1_mention}, your turn!</b> {game_pe(game)}\n<i>Send {get_game_emo(game)} yourself or tap below:</i>", markup=turn_kb(sess, is_round_start=True), owner_id=ua, reply_to=reply_to_id)
         sess["prompt_msg_id"] = sent["message_id"] if sent else 0
+
+
+async def handle_self_roll(sess: dict, uid: int, raw_val: int, reply_to_id: int | None = None):
+    lock: asyncio.Lock = sess["lock"]
+    chat_id, game, m = sess["chat_id"], sess["game"], sess["match"]
+    needed = m.rolls_needed
+    val = fix_dice_value(game, raw_val)
+
+    async with lock:
+        if sess.get("status") != "playing" or sess.get("rolling"):
+            return
+        if uid != sess.get("turn_uid"):
+            return
+        sess["last_action"] = time.time()
+
+        if sess["type"] == "bot":
+            if len(sess["u_rolls"]) >= needed:
+                return
+            sess["u_rolls"].append(val)
+            if len(sess["u_rolls"]) < needed:
+                return
+            # All player rolls collected -> bot rolls if needed
+            sess["rolling"] = True
+            if sess.get("prompt_msg_id"):
+                asyncio.create_task(clear_buttons(chat_id, sess["prompt_msg_id"]))
+                sess["prompt_msg_id"] = None
+        else:
+            if uid == sess["ua"]:
+                if len(sess["u_rolls"]) >= needed:
+                    return
+                sess["u_rolls"].append(val)
+                if len(sess["u_rolls"]) < needed:
+                    return
+                if sess.get("prompt_msg_id"):
+                    asyncio.create_task(clear_buttons(chat_id, sess["prompt_msg_id"]))
+                    sess["prompt_msg_id"] = None
+                sess["turn_uid"] = sess["ub"]
+                sent = await send_msg(
+                    chat_id,
+                    f"<b>{mention(sess['ub'])}, your turn!</b> {game_pe(game)}\n<i>Send {get_game_emo(game)} yourself or tap below:</i>",
+                    markup=turn_kb(sess, is_round_start=False),
+                    owner_id=sess["ub"],
+                    reply_to=reply_to_id
+                )
+                sess["prompt_msg_id"] = sent["message_id"] if sent else 0
+                return
+            elif uid == sess["ub"]:
+                if len(sess["b_rolls"]) >= needed:
+                    return
+                sess["b_rolls"].append(val)
+                if len(sess["b_rolls"]) < needed:
+                    return
+                sess["rolling"] = True
+                if sess.get("prompt_msg_id"):
+                    asyncio.create_task(clear_buttons(chat_id, sess["prompt_msg_id"]))
+                    sess["prompt_msg_id"] = None
+            else:
+                return
+
+    # Bot rolls outside lock if bot match
+    try:
+        if sess["type"] == "bot":
+            rem_b = needed - len(sess["b_rolls"])
+            if rem_b > 0:
+                b_msg = await send_msg(chat_id, f"{pe('🤖')} <b>{html.escape(CASINO_NAME)}'s turn...</b>", reply_to=reply_to_id)
+                new_b = await send_emoji_roll(chat_id, game, rem_b, reply_to=b_msg["message_id"] if b_msg else reply_to_id, is_bot=True)
+                sess["b_rolls"] += new_b
+        async with lock:
+            if sess.get("status") != "playing":
+                return
+            await evaluate_round(sess, reply_to_id=reply_to_id)
+    except Exception as e:
+        print(f"[handle_self_roll error] gid={sess.get('gid')}: {e}")
+        async with lock:
+            sess["rolling"] = False
 
 
 async def handle_roll_button(sess: dict, uid: int, order: str, reply_to_id: int = None):
@@ -2901,7 +3008,7 @@ async def handle_roll_button(sess: dict, uid: int, order: str, reply_to_id: int 
                     sess["turn_uid"] = sess["ua"]
                     sess["last_action"] = time.time()
                     sess["rolling"] = False
-                    sent = await send_msg(chat_id, f"<b>{mention(sess['ua'])}, your turn!</b> {game_pe(game)}", markup=turn_kb(sess, is_round_start=False), owner_id=sess["ua"], reply_to=reply_to_id)
+                    sent = await send_msg(chat_id, f"<b>{mention(sess['ua'])}, your turn!</b> {game_pe(game)}\n<i>Send {get_game_emo(game)} yourself or tap below:</i>", markup=turn_kb(sess, is_round_start=False), owner_id=sess["ua"], reply_to=reply_to_id)
                     sess["prompt_msg_id"] = sent["message_id"] if sent else 0
                 return
 
@@ -2932,7 +3039,7 @@ async def handle_roll_button(sess: dict, uid: int, order: str, reply_to_id: int 
                     sess["turn_uid"] = sess["ub"]
                     sess["last_action"] = time.time()
                     sess["rolling"] = False
-                    sent = await send_msg(chat_id, f"<b>{mention(sess['ub'])}, your turn!</b> {game_pe(game)}", markup=turn_kb(sess, is_round_start=False), owner_id=sess["ub"], reply_to=reply_to_id)
+                    sent = await send_msg(chat_id, f"<b>{mention(sess['ub'])}, your turn!</b> {game_pe(game)}\n<i>Send {get_game_emo(game)} yourself or tap below:</i>", markup=turn_kb(sess, is_round_start=False), owner_id=sess["ub"], reply_to=reply_to_id)
                     sess["prompt_msg_id"] = sent["message_id"] if sent else 0
             elif uid == sess["ub"]:
                 rem = needed - len(sess["b_rolls"])
@@ -3078,7 +3185,22 @@ async def weekly_refferal_race_timer_task():
                 pass
 
 
-async def rain_timer_task(chat_id, message_id, event_id, end_time, total_amt, win_count, min_msgs, min_turnover):
+def build_rain_post_kb(event_id: str, is_private: bool = False, uid: int = 0) -> dict:
+    if is_private:
+        webapp_url = f"{WEBAPP_BASE_URL}/rain-app?event_id={event_id}&uid={uid}"
+        return {"inline_keyboard": [[btn("Participate", style="success", icon="☔", web_app_url=webapp_url)]]}
+    bot_uname = BOT_USERNAME or (BOT_TOKEN.split(":")[0] if ":" in BOT_TOKEN else "Bot")
+    # Agar BotFather me /newapp se 'rain' banaya hai to ye direct Mini App kholega:
+    if RAIN_MINI_APP_SHORT_NAME:
+        direct_app_url = f"https://t.me/{bot_uname}/{RAIN_MINI_APP_SHORT_NAME}?startapp={event_id}"
+        return {"inline_keyboard": [[btn("Participate", url=direct_app_url, style="success", icon="☔")]]}
+    # DM fallback (yaha double rain_ hata diya hai):
+    join_url = f"https://t.me/{bot_uname}?start={event_id}"
+    return {"inline_keyboard": [[btn("Participate", url=join_url, style="success", icon="☔")]]}
+
+
+async def rain_timer_task(chat_id, message_id, event_id, end_time, total_amt, win_count, min_msgs, min_turnover, host_id=0, host_name="Admin"):
+    host_mention = f"<a href='tg://user?id={host_id}'>{html.escape(host_name)}</a>" if host_id else html.escape(host_name)
     while True:
         now = time.time()
         if now >= end_time:
@@ -3097,14 +3219,15 @@ async def rain_timer_task(chat_id, message_id, event_id, end_time, total_amt, wi
             last_rain_edit_state[str(event_id)] = (now, parts_count, rem_bucket)
             text = (
                 f"{pe('🌧')} <b>RAIN EVENT!</b> {pe('⛈')}\n\n"
-                f"{pe('🌩')} <b>Total Prize: {usd(total_amt)}</b>\n"
+                f"{pe('👤')} <b>Host: {host_mention}</b>\n"
+                f"{pe('🌩')} <b>Total Prize: ${usd(total_amt)}</b>\n"
                 f"{pe('🏆')} <b>Winners: {win_count}</b>\n"
                 f"{pe('✏️')} <b>Required Activity: {min_msgs} daily messages in this group.</b>\n"
                 f"{pe('🔄')} <b>Min Daily Coin Turnover: {usd(min_turnover)}</b>\n\n"
                 f"{pe('👥')} <b>Participants: {parts_count}</b>\n"
                 f"{pe('⏱')} <b>Ends In: {time_str}</b>"
             )
-            markup = kb([("Participate", f"rain_join_{event_id}", "success", "☔")])
+            markup = build_rain_post_kb(event_id, is_private=(chat_id > 0))
             try:
                 await tg("editMessageText", retries=0, chat_id=chat_id, message_id=message_id, text=text, reply_markup=markup, parse_mode="HTML")
             except FloodWait as e:
@@ -3152,13 +3275,13 @@ async def rain_timer_task(chat_id, message_id, event_id, end_time, total_amt, wi
             await users_db.update_one({"user_id": wid}, {"$inc": {"balance": win_amount_each}}, upsert=True)
             mentions.append(f"<b><a href='tg://user?id={wid}'>{html.escape(u_info['name'])}</a></b>")
             try:
-                await send_msg(wid, f"{pe('🎉')} <b>Congratulations! You won {usd(win_amount_each)} real cash in the Rain Event!</b>")
+                await send_msg(wid, f"{pe('🎉')} <b>Congratulations! You won ${usd(win_amount_each)} real cash in the Rain Event!</b>")
             except Exception:
                 pass
     if not mentions:
-        final_text = f"{pe('🌧')} <b>RAIN EVENT ENDED!</b> {pe('⛈')}\n\n{pe('❌')} <b>No eligible participants joined in time!</b>"
+        final_text = f"{pe('🌧')} <b>RAIN EVENT ENDED!</b> {pe('⛈')}\n{pe('👤')} <b>Host: {host_mention}</b>\n\n{pe('❌')} <b>No eligible participants joined in time!</b>"
     else:
-        final_text = f"{pe('🌧')} <b>RAIN EVENT ENDED!</b> {pe('⛈')}\n\n{pe('🌩')} <b>Total Dropped: {usd(total_amt)}</b>\n{pe('🎁')} <b>Prize Each: {usd(win_amount_each)}</b>\n\n{pe('🏆')} <b>Winners:</b>\n"
+        final_text = f"{pe('🌧')} <b>RAIN EVENT ENDED!</b> {pe('⛈')}\n{pe('👤')} <b>Host: {host_mention}</b>\n\n{pe('🌩')} <b>Total Dropped: ${usd(total_amt)}</b>\n{pe('🎁')} <b>Prize Each: ${usd(win_amount_each)}</b>\n\n{pe('🏆')} <b>Winners:</b>\n"
         for i, m in enumerate(mentions, 1):
             final_text += f"<blockquote>{i}. {m}</blockquote>\n"
     try:
@@ -3228,6 +3351,107 @@ async def sweeper():
                             pass
             except Exception as e:
                 print(f"Sweeper Error on Game ID {gid}: {e}")
+
+
+# ================= /TOP DAILY POINTS LEADERBOARD & /APPROVEALL =================
+@app.on_message(filters.command("top"))
+async def top_cmd(client: Client, message: Message):
+    if not await enforce_auto_verify(client, message):
+        return
+    if await check_double_msg((message.chat.id, message.id)):
+        return
+    is_private = (message.chat.type == enums.ChatType.PRIVATE)
+    if not is_private and not await is_group_authorized(message.chat.id):
+        return
+
+    today_str = str(datetime.date.today())
+    pipeline = [
+        {"$match": {"date": today_str}},
+        {"$group": {"_id": "$user_id", "total": {"$sum": "$message_count"}}},
+        {"$match": {"total": {"$gt": 0}}},
+        {"$sort": {"total": -1}},
+        {"$limit": 10},
+        {"$lookup": {
+            "from": "users",
+            "localField": "_id",
+            "foreignField": "user_id",
+            "as": "user_info"
+        }}
+    ]
+    results = await activity_db.aggregate(pipeline).to_list(length=10)
+
+    txt = (
+        f"{pe('🏆')} <b>DAILY TOP 10 LEADERBOARD</b>\n"
+        f"<b>Daily Rewards: 1st $4 · 2nd $3 · 3rd $2 · 4th $1 · 5th $1</b>\n"
+        f"<i>({TOP_MSGS_PER_POINT} daily messages = 1 Point)</i>\n\n"
+    )
+    if not results:
+        txt += "<b>No daily messages recorded yet today. Start chatting!</b>"
+    else:
+        for idx, res in enumerate(results, start=1):
+            uid = res["_id"]
+            msgs = int(res["total"])
+            pts = round(msgs / TOP_MSGS_PER_POINT, 1)
+            user_info = res.get("user_info", [])
+            db_name = user_info[0].get("name") if user_info else None
+            name = html.escape(await fetch_real_name(uid, db_name))
+            crown = f" {pe('👑')}" if idx == 1 else ""
+            prize_tag = f" — <b>${int(TOP_DAILY_PRIZES[idx - 1])}</b>" if idx <= len(TOP_DAILY_PRIZES) else ""
+            txt += f"<b>{idx}. {name}{crown}</b> — <b>{pts} pts</b> (<code>{msgs}</code> msgs){prize_tag}\n"
+
+    await send_msg(message.chat.id, txt, reply_to=message.id)
+
+
+@app.on_message(filters.command("approveall"))
+async def approveall_cmd(client: Client, message: Message):
+    if not message.from_user or not await is_admin(message.from_user.id):
+        return
+    target_chat = message.chat.id if message.chat.type != enums.ChatType.PRIVATE else TRACK_GROUP_ID
+    if len(message.command) > 1 and message.command[1].lstrip("-").isdigit():
+        target_chat = int(message.command[1])
+
+    status_msg = await send_msg(
+        message.chat.id,
+        f"{pe('⏳')} <b>Approving all pending join requests in <code>{target_chat}</code>...</b>",
+        reply_to=message.id
+    )
+
+    approved_count = 0
+    # 1) Try native Pyrogram approve_all_chat_join_requests
+    try:
+        if hasattr(client, "approve_all_chat_join_requests"):
+            await client.approve_all_chat_join_requests(target_chat)
+    except Exception:
+        pass
+
+    # 2) Also approve every tracked pending join request in memory & credit affiliates
+    for req_uid, req_info in list(pending_join_requests.items()):
+        if req_info.get("chat_id", TRACK_GROUP_ID) != target_chat:
+            continue
+        try:
+            await asyncio.wait_for(client.approve_chat_join_request(target_chat, req_uid), timeout=4)
+            approved_count += 1
+        except Exception:
+            try:
+                await tg("approveChatJoinRequest", retries=0, chat_id=target_chat, user_id=req_uid)
+                approved_count += 1
+            except Exception:
+                pass
+        inviter_id = req_info.get("inviter_id")
+        if inviter_id and inviter_id != req_uid:
+            asyncio.create_task(credit_direct_affiliate(client, req_uid, inviter_id, target_chat))
+        pending_join_requests.pop(req_uid, None)
+        await asyncio.sleep(0.05)
+
+    done_txt = (
+        f"{pe('✅')} <b>Approve All Completed!</b>\n\n"
+        f"{pe('📍')} <b>Chat ID: <code>{target_chat}</code></b>\n"
+        f"{pe('👥')} <b>Pending Requests Approved: {approved_count} (plus any Telegram queue requests)</b>"
+    )
+    if status_msg and "message_id" in status_msg:
+        await edit_msg(message.chat.id, status_msg["message_id"], done_txt)
+    else:
+        await send_msg(message.chat.id, done_txt, reply_to=message.id)
 
 
 # ================= BOT BAN, BOT UNBAN, UNMUTEALL & SENDVERIFY COMMANDS =================
@@ -3581,6 +3805,28 @@ async def start_cmd(client: Client, message: Message):
         return
 
     if start_arg:
+        if start_arg.startswith("rain_"):
+            event_id = start_arg.replace("rain_rain_", "rain_", 1)
+            ev = await rain_db.find_one({"_id": event_id})
+            if not ev:
+                return await send_msg(message.chat.id, f"{pe('❌')} <b>This Rain Event has already ended!</b>", reply_to=message.id)
+            markup = build_rain_post_kb(event_id, is_private=True, uid=uid)
+            await send_msg(
+                message.chat.id,
+                f"{pe('🌧')} <b>RAIN EVENT</b>\n\n<b>Tap Participate below to open the Rain Web App and join!</b>",
+                markup=markup,
+                reply_to=message.id,
+                owner_id=uid
+            )
+            return
+        if start_arg == "plinko":
+            webapp_url = f"{WEBAPP_BASE_URL}/plinko-app?uid={uid}"
+            markup = {"inline_keyboard": [[btn("Plinko", style="success", web_app_url=webapp_url)]]}
+            return await send_msg(message.chat.id, f"{pe('🎮')} <b>PLINKO WEB APP</b>\n\n<b>Tap Plinko below to play!</b>", markup=markup, reply_to=message.id, owner_id=uid)
+        if start_arg == "mines":
+            webapp_url = f"{WEBAPP_BASE_URL}/mines-app?uid={uid}"
+            markup = {"inline_keyboard": [[btn("Mines", style="success", web_app_url=webapp_url)]]}
+            return await send_msg(message.chat.id, f"{pe('💣')} <b>MINES WEB APP</b>\n\n<b>Tap Mines below to play!</b>", markup=markup, reply_to=message.id, owner_id=uid)
         if start_arg.startswith("gwjoin_") or start_arg.startswith("gwaff_"):
             gw_id, aff_name = parse_gw_join_payload(start_arg)
             if not await pass_fsub(client, message):
@@ -4480,7 +4726,7 @@ async def bj_cmd(client: Client, message: Message):
     await send_msg(chat_id, txt, markup=get_bj_kb(uid, sess), owner_id=uid, reply_to=message.id)
 
 
-# ================= CASINO GAMES COMMANDS =================
+# ================= CASINO GAMES COMMANDS (MAX 2 ACTIVE GAMES PER GROUP) =================
 @app.on_message(filters.command(["dice", "bowl", "basket", "bask", "football", "dart", "dices", "slot", "slots", "casino"]))
 async def games_cmd(client: Client, message: Message):
     if not await enforce_auto_verify(client, message):
@@ -4494,8 +4740,8 @@ async def games_cmd(client: Client, message: Message):
     if not await is_admin(uid) and not await is_group_authorized(chat_id):
         return
     active_group_games = sum(1 for s in matches.values() if s.get("chat_id") == chat_id and s.get("status") in ["waiting", "playing"])
-    if active_group_games >= 3:
-        msg = await send_msg(chat_id, f"{pe('⏳')} <b>Please wait for the active games to end! Maximum 3 games allowed at once.</b>", reply_to=message.id)
+    if active_group_games >= 2:
+        msg = await send_msg(chat_id, f"{pe('⏳')} <b>Please wait for the active games to end! Maximum 2 games allowed at once.</b>", reply_to=message.id)
         if msg and "message_id" in msg:
             await asyncio.sleep(3)
             await del_msg(chat_id, msg["message_id"])
@@ -4538,27 +4784,47 @@ async def rain_cmd(client: Client, message: Message):
         return await send_msg(message.chat.id, f"{pe('❌')} <b>Invalid values! Check numbers.</b>", reply_to=message.id)
     if total_amt <= 0 or win_count <= 0 or mins <= 0:
         return await send_msg(message.chat.id, f"{pe('❌')} <b>Amount, winners, and time must be greater than 0.</b>", reply_to=message.id)
+
+    host_id = message.from_user.id
+    host_name = (message.from_user.first_name or "Admin") + (f" {message.from_user.last_name}" if message.from_user.last_name else "")
+    host_mention = f"<a href='tg://user?id={host_id}'>{html.escape(host_name)}</a>"
+
     end_time = time.time() + (mins * 60)
     event_id = f"rain_{int(time.time())}"
     await rain_db.insert_one({
         "_id": event_id, "chat_id": message.chat.id, "amount": total_amt, "winners_count": win_count,
-        "min_msgs": min_msgs, "min_turnover": min_turnover, "end_time": end_time, "participants": []
+        "min_msgs": min_msgs, "min_turnover": min_turnover, "end_time": end_time,
+        "host_id": host_id, "host_name": host_name,
+        "participants": [], "participant_ips": []
     })
     time_str = f"{int(mins)}m 0s"
     text = (
         f"{pe('🌧')} <b>RAIN EVENT!</b> {pe('⛈')}\n\n"
-        f"{pe('🌩')} <b>Total Prize: {usd(total_amt)}</b>\n"
+        f"{pe('👤')} <b>Host: {host_mention}</b>\n"
+        f"{pe('🌩')} <b>Total Prize: ${usd(total_amt)}</b>\n"
         f"{pe('🏆')} <b>Winners: {win_count}</b>\n"
         f"{pe('✏️')} <b>Required Activity: {min_msgs} daily messages in this group.</b>\n"
         f"{pe('🔄')} <b>Min Daily Coin Turnover: {usd(min_turnover)}</b>\n\n"
         f"{pe('👥')} <b>Participants: 0</b>\n"
         f"{pe('⏱')} <b>Ends In: {time_str}</b>"
     )
-    markup = kb([("Participate", f"rain_join_{event_id}", "success", "☔")])
+    markup = build_rain_post_kb(event_id, is_private=(message.chat.type == enums.ChatType.PRIVATE), uid=host_id)
     res = await send_msg(message.chat.id, text, markup=markup)
     if res and "message_id" in res:
-        asyncio.create_task(rain_timer_task(message.chat.id, res["message_id"], event_id, end_time, total_amt, win_count, min_msgs, min_turnover))
-
+        rain_msg_id = res["message_id"]
+        # Pin the rain message
+        try:
+            await tg("pinChatMessage", retries=0, chat_id=message.chat.id, message_id=rain_msg_id, disable_notification=False)
+        except Exception:
+            pass
+        # Send the coin rain sticker from redcube_stickers right below
+        try:
+            sticker_fid = await get_rain_sticker_file_id()
+            if sticker_fid:
+                await tg("sendSticker", retries=0, chat_id=message.chat.id, sticker=sticker_fid)
+        except Exception:
+            pass
+        asyncio.create_task(rain_timer_task(message.chat.id, rain_msg_id, event_id, end_time, total_amt, win_count, min_msgs, min_turnover, host_id=host_id, host_name=host_name))
 
 @app.on_message(filters.command("startdraw") & filters.private)
 async def startdraw_cmd(client: Client, message: Message):
@@ -4637,6 +4903,7 @@ async def admin_help_cmd(client: Client, message: Message):
           f"/givewayref [name] | /givewaycheck [name]\n\n" \
           f"<b>Users, Groups & Moderation:</b>\n" \
           f"/access [group_id] | /revoke [group_id]\n" \
+          f"/approveall [group_id] - Approve all pending join requests\n" \
           f"/sendverify - Send verify button to unverified users\n" \
           f"/botban [@user/id] | /botunban [@user/id] - Reward ban/unban\n" \
           f"/unmuteall [group_id] - Unmute tracked/known members\n" \
@@ -4850,10 +5117,40 @@ async def group_activity_handler(client: Client, message: Message):
             pass
         return
 
-    if not await is_admin(uid) and not await is_group_authorized(chat_id):
+    is_adm = await is_admin(uid)
+    if not is_adm and not await is_group_authorized(chat_id):
         return
 
-    if message.text:
+    # 1) Anti-other-casino @tag in user's Telegram Name (only @redcube allowed)
+    if not is_adm:
+        full_name = f"{message.from_user.first_name or ''} {message.from_user.last_name or ''}"
+        name_tags = re.findall(r"@[a-zA-Z0-9_]{3,}", full_name)
+        disallowed_tags = [t for t in name_tags if t.lower() != REQUIRED_USERNAME_TAG.lower()]
+        if disallowed_tags:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            warn_msg = await send_msg(
+                chat_id,
+                f"{pe('⚠️')} <b>{mention(uid, message.from_user.first_name)}, other casino/channel tags in your name are not allowed!</b>\n"
+            )
+            if warn_msg and "message_id" in warn_msg:
+                asyncio.create_task(del_msg_later(chat_id, warn_msg["message_id"], delay=60))
+            return
+
+    # 2) Self-Roll detection for active games
+    if message.dice and uid in user_match:
+        gid = user_match.get(uid)
+        sess = matches.get(gid) if gid else None
+        if sess and sess.get("status") == "playing" and sess.get("chat_id") == chat_id:
+            if uid == sess.get("turn_uid") and message.dice.emoji == get_game_emo(sess["game"]):
+                if not message.forward_date and not message.forward_from:
+                    asyncio.create_task(handle_self_roll(sess, uid, int(message.dice.value), reply_to_id=message.id))
+                    return
+
+    # 3) Anti-promo text filter
+    if message.text and not is_adm:
         t_low = message.text.lower()
         if any(p in t_low for p in BANNED_PROMOS):
             try:
@@ -4874,11 +5171,11 @@ async def group_activity_handler(client: Client, message: Message):
 
 # ================= PRIVATE MESSAGES & STATES =================
 @app.on_message(filters.private & ~filters.command([
-    "start", "help", "lang", "verify", "affiliate", "leaderboard", "daily", "weekly", "monthly",
+    "start", "help", "lang", "verify", "affiliate", "leaderboard", "daily", "weekly", "monthly", "top",
     "draw", "support", "withdraw", "close", "profile", "stats", "race", "refferal",
     "addreffer", "resetamount", "givewayref", "givewaycheck", "giveaway", "startdraw",
     "adminhelp", "setreward", "setdraw", "setminwd", "setminbet", "setduoprize", "duoprizes",
-    "access", "revoke", "addbal", "removebal", "addcoins", "removecoins", "coinsreport",
+    "access", "revoke", "approveall", "addbal", "removebal", "addcoins", "removecoins", "coinsreport",
     "balancereport", "report", "reportbot", "broadcast", "bonus", "tip", "bj", "blackjack",
     "plinko", "mines", "duo", "reqduo", "duolb", "rep", "duoname", "duostyle", "unduo",
     "anonymous", "announumus", "botban", "botunban", "unmuteall", "sendverify"
@@ -5108,9 +5405,6 @@ async def private_states_handler(client: Client, message: Message):
             admin_tag = format_admin_tag(uid, message.from_user)
             done_adm_txt = (
                 f"{pe('✅')} <b>Withdrawal Approved</b>\n\n"
-                f"{pe('👤')} <b>User:</b> <code>{target_uid}</code>\n"
-                f"{pe('💰')} <b>Amount:</b> <b>${usd(amt)}</b>\n"
-                f"{pe('🔗')} <b>Tx Link:</b> {html.escape(tx_link)}\n"
                 f"{pe('🛡')} <b>By:</b> {admin_tag}"
             )
             await _update_all_admin_wd_panels(wd_info, done_adm_txt)
@@ -5309,41 +5603,14 @@ async def _process_callback_async(client: Client, callback_query: CallbackQuery)
             await edit_msg(msg.chat.id, msg.id, f"{pe('✅')} <b>Duo card style updated to <b>{html.escape(DUO_STYLES[style_key])}</b>!</b>")
         return
 
-    # -------- RAIN JOIN (NAME + BIO MANDATORY) --------
+    # -------- RAIN JOIN FALLBACK --------
     if data.startswith("rain_join_"):
         event_id = data.replace("rain_join_", "", 1)
         event = await rain_db.find_one({"_id": event_id})
         if not event:
             return await answer_cb(cb_id, "This Rain event has ended!", show_alert=True)
-        if uid in event.get("participants", []):
-            return await answer_cb(cb_id, "You have already joined this Rain!", show_alert=True)
-
-        ok_req, err_req = await has_required_name_and_bio(uid, callback_query.from_user)
-        if not ok_req:
-            return await answer_cb(cb_id, f"Required: {err_req}", show_alert=True)
-
-        min_msgs = event.get("min_msgs", 0)
-        min_turnover = event.get("min_turnover", 0.0)
-        today = str(datetime.date.today())
-        group_id = event.get("chat_id", TRACK_GROUP_ID)
-
-        if min_msgs > 0:
-            act = await activity_db.aggregate([
-                {"$match": {"user_id": uid, "group_id": group_id, "date": today}},
-                {"$group": {"_id": None, "total": {"$sum": "$message_count"}}}
-            ]).to_list(1)
-            msg_cnt = act[0]["total"] if act else 0
-            if msg_cnt < min_msgs:
-                return await answer_cb(cb_id, f"You need at least {min_msgs} daily messages in this group! Current: {msg_cnt}", show_alert=True)
-
-        if min_turnover > 0:
-            u = await get_or_create_user(uid, callback_query.from_user)
-            daily_wager = float(u.get("daily_coin_wagered", 0.0)) if u.get("last_wager_date") == today else 0.0
-            if daily_wager < min_turnover:
-                return await answer_cb(cb_id, f"You need at least {usd(min_turnover)} daily coin turnover! Current: {usd(daily_wager)}", show_alert=True)
-
-        await rain_db.update_one({"_id": event_id}, {"$addToSet": {"participants": uid}})
-        await answer_cb(cb_id, "You have successfully joined the Rain!", show_alert=False)
+        bot_uname = BOT_USERNAME or (BOT_TOKEN.split(":")[0] if ":" in BOT_TOKEN else "Bot")
+        await answer_cb(cb_id, "Please open the Rain Web App via the Participate button!", show_alert=True)
         return
 
     # -------- BLACKJACK CALLBACKS --------
@@ -5560,7 +5827,11 @@ async def _process_callback_async(client: Client, callback_query: CallbackQuery)
                 }
                 matches[gid] = sess
                 user_match[uid] = gid
-                sent = await edit_msg(msg.chat.id, msg.id, f"{mention(uid)}, your turn! {game_pe(game)}", markup=turn_kb(sess, show_bot_first=True, is_round_start=True), owner_id=uid)
+                sent = await edit_msg(
+                    msg.chat.id, msg.id,
+                    f"<b>{mention(uid)}, your turn!</b> {game_pe(game)}\n<i>Send {get_game_emo(game)} yourself or tap below:</i>",
+                    markup=turn_kb(sess, show_bot_first=True, is_round_start=True), owner_id=uid
+                )
                 if sent and "message_id" in sent:
                     sess["prompt_msg_id"] = sent["message_id"]
             else:
@@ -5620,7 +5891,11 @@ async def _process_callback_async(client: Client, callback_query: CallbackQuery)
         sess["last_action"] = time.time()
         user_match[uid] = gid
         if msg:
-            sent = await edit_msg(msg.chat.id, msg.id, f"{pe('⚔️')} <b>{mention(sess['ua'])} vs {mention(uid)}!</b>\n\n<b>{mention(sess['ua'])}, your turn!</b> {game_pe(sess['game'])}", markup=turn_kb(sess, is_round_start=True), owner_id=sess["ua"])
+            sent = await edit_msg(
+                msg.chat.id, msg.id,
+                f"{pe('⚔️')} <b>{mention(sess['ua'])} vs {mention(uid)}!</b>\n\n<b>{mention(sess['ua'])}, your turn!</b> {game_pe(sess['game'])}\n<i>Send {get_game_emo(sess['game'])} yourself or tap below:</i>",
+                markup=turn_kb(sess, is_round_start=True), owner_id=sess["ua"]
+            )
             if sent and "message_id" in sent:
                 sess["prompt_msg_id"] = sent["message_id"]
         return
@@ -6177,6 +6452,234 @@ async def _api_verify_auto(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "user_id": target_uid})
 
 
+# ================= RAIN WEB APP (IP CHECK + @REDCUBE + BIO + @REDCUBE_EN) =================
+async def _rain_app_page(request: web.Request) -> web.Response:
+    html_page = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rain Event</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: radial-gradient(circle at top, #1e293b, #0b1120); color: #f8fafc; margin: 0; padding: 18px; min-height: 100vh; display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
+    .card { width: 100%; max-width: 400px; background: rgba(30, 41, 59, 0.92); border: 1px solid rgba(148,163,184,0.2); border-radius: 20px; padding: 24px 20px; text-align: center; box-shadow: 0 20px 45px rgba(0,0,0,0.45); }
+    .badge { display: inline-block; background: rgba(34, 197, 94, 0.15); color: #4ade80; padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 700; margin-bottom: 10px; }
+    h2 { margin: 4px 0 8px; font-size: 24px; }
+    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 16px 0; }
+    .stat { background: #0f172a; padding: 12px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.06); }
+    .stat .lbl { font-size: 12px; color: #94a3b8; }
+    .stat .val { font-size: 18px; font-weight: 800; margin-top: 4px; color: #f8fafc; }
+    .reqs { text-align: left; background: rgba(15, 23, 42, 0.7); padding: 12px 14px; border-radius: 12px; font-size: 13px; color: #cbd5e1; margin-bottom: 16px; line-height: 1.5; }
+    button { width: 100%; padding: 14px; border-radius: 12px; border: none; font-size: 16px; font-weight: 800; background: linear-gradient(135deg, #22c55e, #16a34a); color: #052e16; cursor: pointer; transition: transform 0.12s ease, opacity 0.2s; }
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .msg { margin-top: 14px; font-size: 14px; font-weight: 600; min-height: 20px; }
+    .ok { color: #4ade80; }
+    .err { color: #f87171; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">🌧️ LIVE RAIN EVENT</div>
+    <h2 id="prize">Loading...</h2>
+    <div id="host" style="font-size:13px; color:#94a3b8; margin-bottom:8px;">Host: ...</div>
+    <div class="stats">
+      <div class="stat">
+        <div class="lbl">👥 Participants</div>
+        <div class="val" id="parts">0</div>
+      </div>
+      <div class="stat">
+        <div class="lbl">⏱️ Time Left</div>
+        <div class="val" id="timer">--:--</div>
+      </div>
+    </div>
+    <div class="reqs">
+      <b>Requirements to Participate:</b><br/>
+      • Name must contain <b>@redcube</b><br/>
+      • Bio must contain the <b>group link</b><br/>
+      • Must be joined in <b>@redcube_en</b><br/>
+      • 1 account per device/IP only
+    </div>
+    <button id="joinBtn" onclick="joinRain()">☔ Participate</button>
+    <div id="msg" class="msg"></div>
+  </div>
+  <script>
+    const tgApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    if (tgApp) { tgApp.ready(); tgApp.expand(); }
+    const params = new URLSearchParams(window.location.search);
+    const eventId = params.get("event_id") || "";
+    const uid = params.get("uid") || (tgApp && tgApp.initDataUnsafe && tgApp.initDataUnsafe.user ? tgApp.initDataUnsafe.user.id : "");
+    const initData = tgApp ? (tgApp.initData || "") : "";
+    let endTime = 0;
+
+    function fmtTime(sec) {
+      if (sec <= 0) return "Ended";
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = sec % 60;
+      if (h > 0) return `${h}h ${m}m ${s}s`;
+      return `${m}m ${s}s`;
+    }
+
+    function loadStatus() {
+      fetch(`/api/rain/status?event_id=${encodeURIComponent(eventId)}`)
+        .then(r => r.json())
+        .then(d => {
+          if (!d.ok) {
+            document.getElementById("prize").textContent = "Rain Ended";
+            document.getElementById("joinBtn").disabled = true;
+            document.getElementById("msg").className = "msg err";
+            document.getElementById("msg").textContent = d.error || "Event not found.";
+            return;
+          }
+          document.getElementById("prize").textContent = `$${Number(d.amount).toFixed(2)} (${d.winners_count} Winners)`;
+          document.getElementById("host").textContent = `Host: ${d.host_name || "Admin"}`;
+          document.getElementById("parts").textContent = d.participants_count;
+          endTime = d.end_time;
+          updateTimer();
+        });
+    }
+
+    function updateTimer() {
+      if (!endTime) return;
+      const rem = Math.max(0, Math.floor(endTime - Date.now() / 1000));
+      document.getElementById("timer").textContent = fmtTime(rem);
+      if (rem <= 0) document.getElementById("joinBtn").disabled = true;
+    }
+
+    function joinRain() {
+      const btn = document.getElementById("joinBtn");
+      const msg = document.getElementById("msg");
+      btn.disabled = true;
+      msg.className = "msg";
+      msg.textContent = "Checking requirements...";
+      fetch("/api/rain/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event_id: eventId, uid: uid, initData: initData })
+      })
+      .then(r => r.json())
+      .then(d => {
+        if (d.ok) {
+          msg.className = "msg ok";
+          msg.textContent = "✅ You have joined the Rain Event!";
+          document.getElementById("parts").textContent = d.participants_count;
+        } else {
+          msg.className = "msg err";
+          msg.textContent = d.error || "Could not join.";
+          btn.disabled = false;
+        }
+      })
+      .catch(() => {
+        msg.className = "msg err";
+        msg.textContent = "Network error. Please try again.";
+        btn.disabled = false;
+      });
+    }
+
+    loadStatus();
+    setInterval(updateTimer, 1000);
+    setInterval(loadStatus, 8000);
+  </script>
+</body>
+</html>"""
+    return web.Response(text=html_page, content_type="text/html")
+
+
+async def _api_rain_status(request: web.Request) -> web.Response:
+    event_id = (request.query.get("event_id") or "").strip()
+    if not event_id:
+        return web.json_response({"ok": False, "error": "Missing event_id"}, status=400)
+    ev = await rain_db.find_one({"_id": event_id})
+    if not ev:
+        return web.json_response({"ok": False, "error": "This Rain Event has ended!"})
+    return web.json_response({
+        "ok": True,
+        "amount": float(ev.get("amount", 0.0)),
+        "winners_count": int(ev.get("winners_count", 1)),
+        "participants_count": len(ev.get("participants", [])),
+        "end_time": float(ev.get("end_time", time.time())),
+        "host_name": ev.get("host_name", "Admin")
+    })
+
+
+async def _api_rain_join(request: web.Request) -> web.Response:
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+
+    event_id = str(payload.get("event_id") or "").strip()
+    raw_uid = payload.get("uid")
+    init_data = (payload.get("initData") or "").strip()
+    ip_addr = get_client_ip(request)
+
+    fallback_uid = int(raw_uid) if (raw_uid and str(raw_uid).lstrip("-").isdigit()) else None
+    ok_sig, verified_uid, _ = verify_telegram_webapp_init_data(init_data, fallback_uid=fallback_uid)
+    uid = verified_uid or fallback_uid
+    if not uid or not event_id:
+        return web.json_response({"ok": False, "error": "Invalid request."}, status=400)
+
+    ev = await rain_db.find_one({"_id": event_id})
+    if not ev or time.time() >= float(ev.get("end_time", 0)):
+        return web.json_response({"ok": False, "error": "This Rain Event has ended!"})
+
+    # 1) Already joined by user_id
+    if uid in ev.get("participants", []):
+        return web.json_response({"ok": False, "error": "You have already joined!"})
+
+    # 2) Strict IP check — block second account on same IP
+    existing_ips = ev.get("participant_ips") or []
+    if ip_addr and ip_addr != "unknown" and ip_addr in existing_ips:
+        return web.json_response({"ok": False, "error": "You have already joined!"})
+
+    # 3) Check @redcube in name + group link in bio
+    ok_req, err_req = await has_required_name_and_bio(uid)
+    if not ok_req:
+        return web.json_response({"ok": False, "error": err_req})
+
+    # 4) Check @redcube_en channel membership
+    in_channel = await _check_single_chat_membership(app, FSUB_CHANNEL, uid)
+    if not in_channel:
+        return web.json_response({"ok": False, "error": f"You must join {FSUB_CHANNEL} first!"})
+
+    # 5) Check daily messages & daily turnover requirements
+    min_msgs = int(ev.get("min_msgs", 0) or 0)
+    min_turnover = float(ev.get("min_turnover", 0.0) or 0.0)
+    today = str(datetime.date.today())
+    group_id = ev.get("chat_id", TRACK_GROUP_ID)
+
+    if min_msgs > 0:
+        act = await activity_db.aggregate([
+            {"$match": {"user_id": uid, "group_id": group_id, "date": today}},
+            {"$group": {"_id": None, "total": {"$sum": "$message_count"}}}
+        ]).to_list(1)
+        msg_cnt = act[0]["total"] if act else 0
+        if msg_cnt < min_msgs:
+            return web.json_response({"ok": False, "error": f"You need at least {min_msgs} daily messages! Current: {msg_cnt}"})
+
+    if min_turnover > 0:
+        u = await get_or_create_user(uid)
+        daily_wager = float(u.get("daily_coin_wagered", 0.0)) if u.get("last_wager_date") == today else 0.0
+        if daily_wager < min_turnover:
+            return web.json_response({"ok": False, "error": f"You need at least {usd(min_turnover)} daily coin turnover! Current: {usd(daily_wager)}"})
+
+    update_ops = {"$addToSet": {"participants": uid}}
+    if ip_addr and ip_addr != "unknown":
+        update_ops["$addToSet"]["participant_ips"] = ip_addr
+    await rain_db.update_one({"_id": event_id}, update_ops)
+
+    updated_ev = await rain_db.find_one({"_id": event_id})
+    new_cnt = len(updated_ev.get("participants", [])) if updated_ev else (len(ev.get("participants", [])) + 1)
+    return web.json_response({"ok": True, "participants_count": new_cnt})
+
+
+# ================= ANIMATED PLINKO WEB APP =================
+PLINKO_BUCKETS = [3.0, 2.0, 1.5, 0.5, 0.2, 0.5, 1.5, 2.0, 3.0]
+PLINKO_WEIGHTS = [3, 8, 15, 24, 28, 24, 15, 8, 3]
+
+
 async def _plinko_app_page(request: web.Request) -> web.Response:
     html_page = """<!DOCTYPE html>
 <html lang="en">
@@ -6186,20 +6689,26 @@ async def _plinko_app_page(request: web.Request) -> web.Response:
   <title>Plinko</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
-    body { font-family: system-ui, sans-serif; background: #0b1120; color: #f8fafc; margin: 0; padding: 20px; text-align: center; }
-    .box { max-width: 420px; margin: 0 auto; background: #1e293b; border-radius: 16px; padding: 20px; }
-    input, button { padding: 10px 14px; border-radius: 10px; border: none; font-size: 15px; margin: 6px 4px; }
-    input { width: 120px; background: #0f172a; color: #fff; }
-    button { background: #22c55e; color: #052e16; font-weight: 700; cursor: pointer; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #f8fafc; margin: 0; padding: 14px; text-align: center; }
+    .box { max-width: 420px; margin: 0 auto; background: #1e293b; border-radius: 18px; padding: 16px; box-shadow: 0 14px 36px rgba(0,0,0,0.45); }
+    h2 { margin: 4px 0 6px; }
+    #bal { font-size: 15px; color: #94a3b8; margin: 0 0 10px; font-weight: 600; }
+    canvas { width: 100%; max-width: 360px; height: auto; background: #0f172a; border-radius: 14px; display: block; margin: 0 auto 12px; border: 1px solid rgba(148,163,184,0.18); }
+    .controls { display: flex; gap: 8px; justify-content: center; align-items: center; }
+    input { width: 120px; padding: 10px 12px; border-radius: 10px; border: 1px solid #334155; background: #0f172a; color: #fff; font-size: 15px; font-weight: 700; text-align: center; }
+    button { flex: 1; max-width: 170px; padding: 11px 16px; border-radius: 10px; border: none; font-size: 15px; background: linear-gradient(135deg, #22c55e, #16a34a); color: #052e16; font-weight: 800; cursor: pointer; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    #res { margin: 10px 0 0; font-size: 15px; font-weight: 700; min-height: 22px; color: #4ade80; }
   </style>
 </head>
 <body>
   <div class="box">
     <h2>🎮 Plinko</h2>
     <p id="bal">Loading balance...</p>
-    <div>
+    <canvas id="board" width="360" height="330"></canvas>
+    <div class="controls">
       <input id="bet" type="number" min="1" step="1" value="50" />
-      <button onclick="dropBall()">Drop Ball</button>
+      <button id="dropBtn" onclick="dropBall()">Drop Ball</button>
     </div>
     <p id="res"></p>
   </div>
@@ -6207,23 +6716,143 @@ async def _plinko_app_page(request: web.Request) -> web.Response:
     const tgApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
     if (tgApp) { tgApp.ready(); tgApp.expand(); }
     const uid = new URLSearchParams(window.location.search).get("uid") || (tgApp && tgApp.initDataUnsafe && tgApp.initDataUnsafe.user ? tgApp.initDataUnsafe.user.id : "");
+
+    const canvas = document.getElementById("board");
+    const ctx = canvas.getContext("2d");
+    const ROWS = 8;
+    const BUCKETS = [3.0, 2.0, 1.5, 0.5, 0.2, 0.5, 1.5, 2.0, 3.0];
+    const BUCKET_COLORS = ["#ef4444", "#f97316", "#eab308", "#3b82f6", "#64748b", "#3b82f6", "#eab308", "#f97316", "#ef4444"];
+    const startY = 36;
+    const rowGap = 31;
+    const colGap = 36;
+
+    let activeBall = null;
+    let highlightBucket = -1;
+
+    function getPegPos(row, col) {
+      const count = row + 3;
+      const rowWidth = (count - 1) * colGap;
+      const x = (canvas.width - rowWidth) / 2 + col * colGap;
+      const y = startY + row * rowGap;
+      return { x, y };
+    }
+
+    function drawBoard() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      // Draw pegs
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < r + 3; c++) {
+          const p = getPegPos(r, c);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+          ctx.fillStyle = "#e2e8f0";
+          ctx.fill();
+        }
+      }
+      // Draw multiplier buckets
+      const bWidth = 34;
+      const totalW = BUCKETS.length * (bWidth + 4) - 4;
+      const bx0 = (canvas.width - totalW) / 2;
+      const by = startY + ROWS * rowGap + 6;
+      for (let i = 0; i < BUCKETS.length; i++) {
+        const bx = bx0 + i * (bWidth + 4);
+        ctx.fillStyle = BUCKET_COLORS[i];
+        ctx.globalAlpha = (highlightBucket === i) ? 1.0 : 0.8;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bWidth, 28, 6);
+        ctx.fill();
+        ctx.globalAlpha = 1.0;
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 11px system-ui";
+        ctx.textAlign = "center";
+        ctx.fillText(BUCKETS[i] + "x", bx + bWidth / 2, by + 18);
+      }
+      // Draw active ball
+      if (activeBall) {
+        ctx.beginPath();
+        ctx.arc(activeBall.x, activeBall.y, 7, 0, Math.PI * 2);
+        ctx.fillStyle = "#facc15";
+        ctx.shadowColor = "#facc15";
+        ctx.shadowBlur = 10;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+    }
+
+    function animatePath(pathDirs, targetBucket, onDone) {
+      const waypoints = [{ x: canvas.width / 2, y: 12 }];
+      let pos = 0;
+      for (let r = 0; r < ROWS; r++) {
+        const step = pathDirs[r] ? 1 : 0;
+        pos += step;
+        const p = getPegPos(r, pos + 1);
+        waypoints.push({ x: p.x + (step ? 6 : -6), y: p.y - 6 });
+      }
+      const bWidth = 34;
+      const totalW = BUCKETS.length * (bWidth + 4) - 4;
+      const bx0 = (canvas.width - totalW) / 2;
+      const by = startY + ROWS * rowGap + 18;
+      waypoints.push({ x: bx0 + targetBucket * (bWidth + 4) + bWidth / 2, y: by });
+
+      let seg = 0;
+      let t = 0;
+      function frame() {
+        if (seg >= waypoints.length - 1) {
+          highlightBucket = targetBucket;
+          activeBall = null;
+          drawBoard();
+          onDone();
+          return;
+        }
+        const a = waypoints[seg];
+        const b = waypoints[seg + 1];
+        t += 0.16;
+        const ease = t < 1 ? t : 1;
+        activeBall = {
+          x: a.x + (b.x - a.x) * ease,
+          y: a.y + (b.y - a.y) * ease - Math.sin(ease * Math.PI) * 6
+        };
+        drawBoard();
+        if (t >= 1) { seg++; t = 0; }
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    }
+
     function refreshBal() {
       fetch(`/api/webapp/balance?uid=${encodeURIComponent(uid)}`).then(r => r.json()).then(d => {
         if (d.ok) document.getElementById("bal").textContent = `Coin Balance: ${Number(d.coin_balance).toFixed(2)}`;
       });
     }
+
     function dropBall() {
+      const btn = document.getElementById("dropBtn");
       const bet = parseFloat(document.getElementById("bet").value || "0");
+      btn.disabled = true;
+      highlightBucket = -1;
+      document.getElementById("res").textContent = "Dropping...";
       fetch("/api/webapp/plinko/play", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ uid: uid, bet: bet, initData: tgApp ? tgApp.initData : "" })
       }).then(r => r.json()).then(d => {
-        if (!d.ok) { document.getElementById("res").textContent = d.error || "Error"; return; }
-        document.getElementById("res").textContent = `Multiplier ${d.mult}x -> Payout: ${Number(d.payout).toFixed(2)} Coins`;
-        refreshBal();
+        if (!d.ok) {
+          document.getElementById("res").textContent = d.error || "Error";
+          btn.disabled = false;
+          return;
+        }
+        animatePath(d.path || [0,1,0,1,0,1,0,1], d.bucket, () => {
+          document.getElementById("res").textContent = `Multiplier ${d.mult}x → Payout: ${Number(d.payout).toFixed(2)} Coins`;
+          refreshBal();
+          btn.disabled = false;
+        });
+      }).catch(() => {
+        document.getElementById("res").textContent = "Network error.";
+        btn.disabled = false;
       });
     }
+
+    drawBoard();
     refreshBal();
   </script>
 </body>
@@ -6369,14 +6998,19 @@ async def _api_webapp_plinko_play(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": "Insufficient coin balance"})
 
     await users_db.update_one({"user_id": uid}, {"$inc": {"coin_balance": -bet}})
-    mult = random.choices([0.2, 0.5, 1.0, 1.5, 2.0, 3.0], weights=[20, 25, 25, 15, 10, 5], k=1)[0]
+    bucket_idx = random.choices(range(len(PLINKO_BUCKETS)), weights=PLINKO_WEIGHTS, k=1)[0]
+    mult = PLINKO_BUCKETS[bucket_idx]
+    # Build an 8-row L/R path whose sum of right-turns equals bucket_idx
+    path = [1] * bucket_idx + [0] * (8 - bucket_idx)
+    random.shuffle(path)
+
     raw_payout = round(bet * mult, 2)
     banned = await is_bot_banned(uid)
     payout = 0.0 if banned else raw_payout
     if payout > 0:
         await users_db.update_one({"user_id": uid}, {"$inc": {"coin_balance": payout}})
     await update_coin_stats(uid, bet, max(0.0, payout - bet))
-    return web.json_response({"ok": True, "mult": mult, "payout": payout})
+    return web.json_response({"ok": True, "mult": mult, "payout": payout, "bucket": bucket_idx, "path": path})
 
 
 async def _api_webapp_mines_start(request: web.Request) -> web.Response:
@@ -6459,6 +7093,9 @@ async def start_web_server():
     web_app.router.add_get("/", lambda r: web.Response(text="OK"))
     web_app.router.add_get("/verify-app", _verify_app_page)
     web_app.router.add_post("/api/verify-auto", _api_verify_auto)
+    web_app.router.add_get("/rain-app", _rain_app_page)
+    web_app.router.add_get("/api/rain/status", _api_rain_status)
+    web_app.router.add_post("/api/rain/join", _api_rain_join)
     web_app.router.add_get("/plinko-app", _plinko_app_page)
     web_app.router.add_get("/mines-app", _mines_app_page)
     web_app.router.add_get("/api/webapp/balance", _api_webapp_balance)
