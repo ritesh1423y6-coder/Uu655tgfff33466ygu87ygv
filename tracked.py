@@ -101,7 +101,7 @@ BASE_BONUS_COINS = 1500
 EXTRA_REF_COINS = 250
 VERIFY_PROMPT_COOLDOWN = 300  # 5 minutes cooldown so verification never spams
 TOP_MSGS_PER_POINT = 10  # 10 daily messages = 1 point
-TOP_DAILY_PRIZES = [4.0, 3.0, 2.0, 1.0, 1.0]  # 1st $4, 2nd $3, 3rd $2, 4th $1, 5th $1
+TOP_DAILY_PRIZES = [2.0, 2.0, 1.0, 1.0, 1.0]  # 1st $4, 2nd $3, 3rd $2, 4th $1, 5th $1
 
 # ================= HTTP SESSION & GAME STATE =================
 HTTP_SESSION: aiohttp.ClientSession | None = None
