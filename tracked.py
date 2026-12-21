@@ -100,8 +100,6 @@ BONUS_COOLDOWN_SECONDS = 4 * 3600  # 4 hours
 BASE_BONUS_COINS = 1500
 EXTRA_REF_COINS = 250
 VERIFY_PROMPT_COOLDOWN = 300  # 5 minutes cooldown so verification never spams
-TOP_MSGS_PER_POINT = 10  # 10 daily messages = 1 point
-TOP_DAILY_PRIZES = [2.0, 2.0, 1.0, 1.0, 1.0]  # 1st $4, 2nd $3, 3rd $2, 4th $1, 5th $1
 
 # ================= HTTP SESSION & GAME STATE =================
 HTTP_SESSION: aiohttp.ClientSession | None = None
@@ -668,7 +666,7 @@ TR = {
         "lang_set": f"{pe('✅')} Language set to English.",
         "verify_ok": f"{pe('✅')} <b>Verification Successful!</b> Your name and bio are now being tracked.",
         "verify_fail": f"{pe('❌')} <b>Verification Failed:</b>\nPlease ensure your name contains <code>{{tag}}</code> and your bio has the tracking link.",
-        "help": f"{pe('✏️')} <b>Available Commands:</b>\n/start - Open Menu\n/lang - Change Language\n/verify - Verify profile\n/affiliate - Get referral link\n/leaderboard - View Activity\n/top - Daily Top 10 Points & Prizes\n/bal - Check balance\n/bonus - Claim free coins\n/tip - Tip coins to a user\n/bj - Play Blackjack\n/plinko - Play Plinko Web App\n/mines - Play Mines Web App\n/duo - Show your duo card\n/reqduo - Request a duo\n/duolb - Weekly duo leaderboard\n/rep - Give daily rep to a duo\n/duoname - Set duo group name\n/duostyle - Change duo card style\n/unduo - End your duo\n/support - Contact support\n/close - Close active ticket\n/profile - View Stats",
+        "help": f"{pe('✏️')} <b>Available Commands:</b>\n/start - Open Menu\n/lang - Change Language\n/verify - Verify profile\n/affiliate - Get referral link\n/leaderboard - View Activity\n/bal - Check balance\n/bonus - Claim free coins\n/tip - Tip coins to a user\n/bj - Play Blackjack\n/plinko - Play Plinko Web App\n/mines - Play Mines Web App\n/duo - Show your duo card\n/reqduo - Request a duo\n/rep - Give daily rep to a duo\n/duoname - Set duo group name\n/duostyle - Change duo card style\n/unduo - End your duo\n/support - Contact support\n/close - Close active ticket\n/profile - View Stats",
         "affiliate_link": f"{pe('⛓️')} <b>Your Personal Affiliate Link:</b>\n{{link}}\n\nShare this to invite users. We automatically track valid invites.",
         "affiliate_stats": f"{pe('📊')} <b>Affiliate Stats:</b>\n{pe('👥')} Real Invites: {{real}}\n{pe('❌')} Left Members: {{left}}\n{pe('🤖')} Fake/Filtered: {{fake}}\n\n{pe('💡')} You get ${{reward}} for every {{req}} valid members.",
         "affiliate_disabled": f"{pe('⚠️')} <b>Affiliate system is currently disabled by admins.</b>",
@@ -704,7 +702,7 @@ TR = {
         "lang_set": f"{pe('✅')} Язык изменен на Русский.",
         "verify_ok": f"{pe('✅')} <b>Верификация пройдена!</b> Ваше имя и Bio отслеживаются.",
         "verify_fail": f"{pe('❌')} <b>Ошибка верификации:</b>\nУбедитесь, что ваше имя содержит <code>{{tag}}</code>, а в Bio есть ссылка.",
-        "help": f"{pe('✏️')} <b>Команды:</b>\n/start - Меню\n/lang - Сменить язык\n/verify - Верификация\n/affiliate - Реферальная ссылка\n/leaderboard - Таблица лидеров\n/top - Топ 10 за день\n/bal - Баланс\n/bonus - Бесплатные монеты\n/tip - Перевод монет\n/bj - Блэкджек\n/support - Поддержка\n/close - Закрыть тикет\n/profile - Статистика",
+        "help": f"{pe('✏️')} <b>Команды:</b>\n/start - Меню\n/lang - Сменить язык\n/verify - Верификация\n/affiliate - Реферальная ссылка\n/leaderboard - Таблица лидеров\n/bal - Баланс\n/bonus - Бесплатные монеты\n/tip - Перевод монет\n/bj - Блэкджек\n/support - Поддержка\n/close - Закрыть тикет\n/profile - Статистика",
         "affiliate_link": f"{pe('⛓️')} <b>Ваша реферальная ссылка:</b>\n{{link}}\n\nПоделитесь ею для приглашения. Мы автоматически учитываем валидных пользователей.",
         "affiliate_stats": f"{pe('📊')} <b>Статистика:</b>\n{pe('👥')} Реальные: {{real}}\n{pe('❌')} Покинули: {{left}}\n{pe('🤖')} Фейки: {{fake}}\n\n{pe('💡')} Вы получаете ${{reward}} за каждых {{req}} пользователей.",
         "affiliate_disabled": f"{pe('⚠️')} <b>Партнерская система в настоящее время отключена администраторами.</b>",
@@ -740,7 +738,7 @@ TR = {
         "lang_set": f"{pe('✅')} Language set to Hindi.",
         "verify_ok": f"{pe('✅')} <b>Verification Successful!</b> Your name and bio are now being tracked.",
         "verify_fail": f"{pe('❌')} <b>Verification Failed:</b>\nPlease ensure your name contains <code>{{tag}}</code> and your bio has the tracking link.",
-        "help": f"{pe('✏️')} <b>Available Commands:</b>\n/start - Open Menu\n/lang - Change Language\n/verify - Verify profile\n/affiliate - Get referral link\n/leaderboard - View Activity\n/top - Daily Top 10 Points & Prizes\n/bal - Check balance\n/bonus - Claim free coins\n/tip - Tip coins to a user\n/bj - Play Blackjack\n/plinko - Play Plinko Web App\n/mines - Play Mines Web App\n/duo - Show your duo card\n/reqduo - Request a duo\n/duolb - Weekly duo leaderboard\n/rep - Give daily rep to a duo\n/duoname - Set duo group name\n/duostyle - Change duo card style\n/unduo - End your duo\n/support - Contact support\n/close - Close active ticket\n/profile - View Stats",
+        "help": f"{pe('✏️')} <b>Available Commands:</b>\n/start - Open Menu\n/lang - Change Language\n/verify - Verify profile\n/affiliate - Get referral link\n/leaderboard - View Activity\n/bal - Check balance\n/bonus - Claim free coins\n/tip - Tip coins to a user\n/bj - Play Blackjack\n/plinko - Play Plinko Web App\n/mines - Play Mines Web App\n/duo - Show your duo card\n/reqduo - Request a duo\n/rep - Give daily rep to a duo\n/duoname - Set duo group name\n/duostyle - Change duo card style\n/unduo - End your duo\n/support - Contact support\n/close - Close active ticket\n/profile - View Stats",
         "affiliate_link": f"{pe('⛓️')} <b>Your Personal Affiliate Link:</b>\n{{link}}\n\nShare this to invite users. We automatically track valid invites.",
         "affiliate_stats": f"{pe('📊')} <b>Affiliate Stats:</b>\n{pe('👥')} Real Invites: {{real}}\n{pe('❌')} Left Members: {{left}}\n{pe('🤖')} Fake/Filtered: {{fake}}\n\n{pe('💡')} You get ${{reward}} for every {{req}} valid members.",
         "affiliate_disabled": f"{pe('⚠️')} <b>Affiliate system is currently disabled by admins.</b>",
@@ -1317,45 +1315,6 @@ async def reqduo_cmd(client: Client, message: Message):
         f"<b>Choose what kind of duo you and {target_display} are.</b>"
     )
     await send_msg(message.chat.id, txt, markup=type_kb, reply_to=message.id, owner_id=req_id)
-
-
-@app.on_message(filters.command("duolb"))
-async def duolb_cmd(client: Client, message: Message):
-    if not await enforce_auto_verify(client, message):
-        return
-    top_duos = await get_ranked_duos(limit=10)
-    enabled, prizes_total = await get_duo_prizes_config()
-    p1, p2, p3 = prizes_total[0], prizes_total[1], prizes_total[2]
-    prizes_labels = [
-        f"${usd(p1)} (${usd(round(p1/2, 2))} + ${usd(round(p1/2, 2))})",
-        f"${usd(p2)} (${usd(round(p2/2, 2))} + ${usd(round(p2/2, 2))})",
-        f"${usd(p3)} (${usd(round(p3/2, 2))} + ${usd(round(p3/2, 2))})",
-    ]
-    status_line = (
-        f"<b>Weekly Top 3 Rewards: 1st ${usd(p1)} · 2nd ${usd(p2)} · 3rd ${usd(p3)}</b>"
-        if enabled else
-        "<b>Weekly Duo Rewards: Currently OFF</b>"
-    )
-    txt = (
-        f"{pe('🏆')} <b>WEEKLY DUO LEADERBOARD</b>\n"
-        f"{status_line}\n\n"
-    )
-    if not top_duos:
-        txt += "<b>No active duos yet. Use /reqduo to start one!</b>"
-    else:
-        for idx, d in enumerate(top_duos, start=1):
-            duo_name_str = html.escape(get_duo_group_name(d))
-            xp_val = int(d.get("xp", 0) or 0)
-            lvl, _, _ = _duo_level_from_xp(xp_val)
-            streak = int(d.get("streak", 0) or 0)
-            rep = int(d.get("rep", 0) or 0)
-            gold_tag = f" {pe('👑')}" if idx == 1 else ""
-            prize_tag = f" — <b>{prizes_labels[idx - 1]}</b>" if (enabled and idx <= 3) else ""
-            txt += (
-                f"<b>{idx}. {duo_name_str}{gold_tag}</b>\n"
-                f"   <b>XP: {xp_val:,} · Lv.{lvl} · {streak}d · {pe('💎')}{rep}</b>{prize_tag}\n"
-            )
-    await send_msg(message.chat.id, txt, reply_to=message.id)
 
 
 @app.on_message(filters.command("setduoprize"))
@@ -3333,120 +3292,69 @@ async def sweeper():
                         )
                         if sent and "message_id" in sent:
                             sess["prompt_msg_id"] = sent["message_id"]
-                    elif now - sess.get("last_action", now) >= 300:
-                        await db_void_game(gid)
-                        if sess.get("gid_b"):
-                            await db_void_game(sess["gid_b"])
-                        matches.pop(gid, None)
-                        user_match.pop(sess["ua"], None)
-                        busy.discard(sess["ua"])
-                        if sess.get("ub"):
-                            user_match.pop(sess["ub"], None)
-                            busy.discard(sess["ub"])
-                        if sess.get("prompt_msg_id"):
-                            asyncio.create_task(clear_buttons(sess["chat_id"], sess["prompt_msg_id"]))
-                        try:
-                            await send_msg(sess["chat_id"], f"{pe('⏳')} <b>Game timed out due to 5 minutes of inactivity. Stakes refunded.</b>")
-                        except Exception:
-                            pass
+                    elif not sess.get("rolling") and now - sess.get("last_action", now) >= 180:
+                        turn_uid = sess.get("turn_uid") or sess["ua"]
+                        order = "me" if sess["type"] == "bot" else "pvp"
+                        sess["last_action"] = now
+                        notice = await send_msg(
+                            sess["chat_id"],
+                            f"{pe('⏳')} <b>3 minutes passed — auto-rolling for {mention(turn_uid)}!</b>"
+                        )
+                        reply_id = notice["message_id"] if (notice and "message_id" in notice) else (sess.get("prompt_msg_id") or None)
+                        asyncio.create_task(handle_roll_button(sess, turn_uid, order, reply_to_id=reply_id))
             except Exception as e:
                 print(f"Sweeper Error on Game ID {gid}: {e}")
 
 
 # ================= /TOP DAILY POINTS LEADERBOARD & /APPROVEALL =================
-@app.on_message(filters.command("top"))
-async def top_cmd(client: Client, message: Message):
-    if not await enforce_auto_verify(client, message):
-        return
-    if await check_double_msg((message.chat.id, message.id)):
-        return
-    is_private = (message.chat.type == enums.ChatType.PRIVATE)
-    if not is_private and not await is_group_authorized(message.chat.id):
-        return
-
-    today_str = str(datetime.date.today())
-    pipeline = [
-        {"$match": {"date": today_str}},
-        {"$group": {"_id": "$user_id", "total": {"$sum": "$message_count"}}},
-        {"$match": {"total": {"$gt": 0}}},
-        {"$sort": {"total": -1}},
-        {"$limit": 10},
-        {"$lookup": {
-            "from": "users",
-            "localField": "_id",
-            "foreignField": "user_id",
-            "as": "user_info"
-        }}
-    ]
-    results = await activity_db.aggregate(pipeline).to_list(length=10)
-
-    txt = (
-        f"{pe('🏆')} <b>DAILY TOP 10 LEADERBOARD</b>\n"
-        f"<b>Daily Rewards: 1st $4 · 2nd $3 · 3rd $2 · 4th $1 · 5th $1</b>\n\n"
-    )
-    if not results:
-        txt += "<b>No activity recorded yet today. Start chatting!</b>"
-    else:
-        for idx, res in enumerate(results, start=1):
-            uid = res["_id"]
-            msgs = int(res["total"])
-            pts = round(msgs / TOP_MSGS_PER_POINT, 1)
-            user_info = res.get("user_info", [])
-            db_name = user_info[0].get("name") if user_info else None
-            name = html.escape(await fetch_real_name(uid, db_name))
-            crown = f" {pe('👑')}" if idx == 1 else ""
-            prize_tag = f" — <b>${int(TOP_DAILY_PRIZES[idx - 1])}</b>" if idx <= len(TOP_DAILY_PRIZES) else ""
-            txt += f"<b>{idx}. {name}{crown}</b> — <b>{pts} pts</b>{prize_tag}\n"
-
-    await send_msg(message.chat.id, txt, reply_to=message.id)
-
 
 @app.on_message(filters.command("approveall"))
 async def approveall_cmd(client: Client, message: Message):
     if not message.from_user or not await is_admin(message.from_user.id):
         return
-    target_chat = message.chat.id if message.chat.type != enums.ChatType.PRIVATE else TRACK_GROUP_ID
-    if len(message.command) > 1 and message.command[1].lstrip("-").isdigit():
-        target_chat = int(message.command[1])
+
+    args = message.text.split()
+    if len(args) >= 2 and args[1].lstrip("-").isdigit():
+        target_chat_id = int(args[1])
+    elif message.chat.type != enums.ChatType.PRIVATE:
+        target_chat_id = message.chat.id
+    else:
+        return await send_msg(
+            message.chat.id,
+            "<b>Usage: Group me /approveall bhejo ya DM me /approveall &lt;group_id&gt;</b>",
+            reply_to=message.id
+        )
 
     status_msg = await send_msg(
         message.chat.id,
-        f"{pe('⏳')} <b>Approving all pending join requests in <code>{target_chat}</code>...</b>",
+        f"{pe('⏳')} <b>Approving all pending join requests...</b>",
         reply_to=message.id
     )
 
-    approved_count = 0
-    # 1) Try native Pyrogram approve_all_chat_join_requests
     try:
-        if hasattr(client, "approve_all_chat_join_requests"):
-            await client.approve_all_chat_join_requests(target_chat)
-    except Exception:
-        pass
-
-    # 2) Also approve every tracked pending join request in memory & credit affiliates
-    for req_uid, req_info in list(pending_join_requests.items()):
-        if req_info.get("chat_id", TRACK_GROUP_ID) != target_chat:
-            continue
+        # Pending count check (agar bot ko access mile to exact count dikhayega)
+        pending_count = 0
         try:
-            await asyncio.wait_for(client.approve_chat_join_request(target_chat, req_uid), timeout=4)
-            approved_count += 1
+            async for _ in client.get_chat_join_requests(target_chat_id):
+                pending_count += 1
         except Exception:
-            try:
-                await tg("approveChatJoinRequest", retries=0, chat_id=target_chat, user_id=req_uid)
-                approved_count += 1
-            except Exception:
-                pass
-        inviter_id = req_info.get("inviter_id")
-        if inviter_id and inviter_id != req_uid:
-            asyncio.create_task(credit_direct_affiliate(client, req_uid, inviter_id, target_chat))
-        pending_join_requests.pop(req_uid, None)
-        await asyncio.sleep(0.05)
+            pending_count = None
 
-    done_txt = (
-        f"{pe('✅')} <b>Approve All Completed!</b>\n\n"
-        f"{pe('📍')} <b>Chat ID: <code>{target_chat}</code></b>\n"
-        f"{pe('👥')} <b>Pending Requests Approved: {approved_count} (plus any Telegram queue requests)</b>"
-    )
+        await client.approve_all_chat_join_requests(target_chat_id)
+
+        count_line = f"{pe('👥')} <b>Total Approved: {pending_count}</b>\n" if pending_count is not None else ""
+        done_txt = (
+            f"{pe('✅')} <b>All Pending Join Requests Approved!</b>\n\n"
+            f"{count_line}"
+            f"{pe('💬')} <b>Chat ID:</b> <code>{target_chat_id}</code>"
+        )
+    except Exception as e:
+        done_txt = (
+            f"{pe('❌')} <b>Approve All Failed!</b>\n\n"
+            f"<b>Reason:</b> <code>{html.escape(str(e))}</code>\n"
+            f"<i>Make sure bot is Admin with 'Invite Users' permission.</i>"
+        )
+
     if status_msg and "message_id" in status_msg:
         await edit_msg(message.chat.id, status_msg["message_id"], done_txt)
     else:
@@ -4870,6 +4778,78 @@ async def startdraw_cmd(client: Client, message: Message):
 
 
 # ================= ADMIN PANEL & COMMANDS =================
+@app.on_message(filters.command("addadmin"))
+async def addadmin_cmd(client: Client, message: Message):
+    if not message.from_user or message.from_user.id != OWNER_ID:
+        return
+    target_id, safe_name = await resolve_target_user(message, arg_index=1)
+    if not target_id:
+        return await send_msg(message.chat.id, "<b>Usage: Reply to a user or use /addadmin [@username/user_id]</b>", reply_to=message.id)
+    if target_id == OWNER_ID:
+        return await send_msg(message.chat.id, f"{pe('ℹ️')} <b>Owner is already a permanent admin.</b>", reply_to=message.id)
+
+    await admins_db.update_one(
+        {"user_id": target_id},
+        {"$set": {"user_id": target_id, "name": safe_name, "added_at": time.time()}},
+        upsert=True
+    )
+    ADMIN_CACHE["time"] = 0
+    await send_msg(
+        message.chat.id,
+        f"{pe('✅')} <b>Admin Added!</b>\n\n{pe('🛡')} <b>User: <a href='tg://user?id={target_id}'>{safe_name}</a> (<code>{target_id}</code>)</b>",
+        reply_to=message.id
+    )
+
+
+@app.on_message(filters.command("removeadmin"))
+async def removeadmin_cmd(client: Client, message: Message):
+    if not message.from_user or message.from_user.id != OWNER_ID:
+        return
+    target_id, safe_name = await resolve_target_user(message, arg_index=1)
+    if not target_id:
+        return await send_msg(message.chat.id, "<b>Usage: Reply to a user or use /removeadmin [@username/user_id]</b>", reply_to=message.id)
+    if target_id == OWNER_ID:
+        return await send_msg(message.chat.id, f"{pe('❌')} <b>Cannot remove the owner.</b>", reply_to=message.id)
+
+    res = await admins_db.delete_one({"user_id": target_id})
+    ADMIN_CACHE["time"] = 0
+    if res.deleted_count > 0:
+        await send_msg(
+            message.chat.id,
+            f"{pe('❌')} <b>Admin Removed!</b>\n\n{pe('👤')} <b>User: <a href='tg://user?id={target_id}'>{safe_name}</a> (<code>{target_id}</code>)</b>",
+            reply_to=message.id
+        )
+    else:
+        await send_msg(message.chat.id, f"{pe('⚠️')} <b>This user is not an admin.</b>", reply_to=message.id)
+
+
+@app.on_message(filters.command("adminlist"))
+async def adminlist_cmd(client: Client, message: Message):
+    if not message.from_user or not await is_admin(message.from_user.id):
+        return
+    admins = await admins_db.find().to_list(100)
+    owner_doc = await users_db.find_one({"user_id": OWNER_ID})
+    owner_name = html.escape(await fetch_real_name(OWNER_ID, owner_doc.get("name") if owner_doc else None))
+
+    txt = f"{pe('🛡')} <b>BOT ADMINS LIST</b>\n\n"
+    txt += f"{pe('👑')} <b>Owner:</b> <a href='tg://user?id={OWNER_ID}'>{owner_name}</a> (<code>{OWNER_ID}</code>)\n\n"
+
+    admin_lines = []
+    for idx, a in enumerate(admins, start=1):
+        aid = a.get("user_id")
+        if not aid or aid == OWNER_ID:
+            continue
+        u_doc = await users_db.find_one({"user_id": aid})
+        nm = html.escape(await fetch_real_name(aid, u_doc.get("name") if u_doc else a.get("name")))
+        admin_lines.append(f"<b>{idx}. <a href='tg://user?id={aid}'>{nm}</a> (<code>{aid}</code>)</b>")
+
+    if admin_lines:
+        txt += f"{pe('👥')} <b>Admins ({len(admin_lines)}):</b>\n" + "\n".join(admin_lines)
+    else:
+        txt += "<b>No additional admins added yet.</b>"
+
+    await send_msg(message.chat.id, txt, reply_to=message.id)
+
 @app.on_message(filters.command("adminhelp") & filters.private)
 async def admin_help_cmd(client: Client, message: Message):
     if not message.from_user or not await is_admin(message.from_user.id):
@@ -5029,6 +5009,22 @@ async def bal_mod_cmd(client: Client, message: Message):
         await users_db.update_one({"user_id": target_id}, {"$inc": {"balance": -amt}})
         await send_msg(message.chat.id, f"{pe('❌')} <b>Removed ${amt} real balance from <a href='tg://user?id={target_id}'>{safe_name}</a> (<code>{target_id}</code>).</b>", reply_to=message.id)
 
+@app.on_message(filters.command("coinresetall"))
+async def coinresetall_cmd(client: Client, message: Message):
+    if not message.from_user or not await is_admin(message.from_user.id):
+        return
+    res = await users_db.update_many(
+        {"coin_balance": {"$gt": 5000.0}},
+        {"$set": {"coin_balance": 5000.0}}
+    )
+    await send_msg(
+        message.chat.id,
+        f"{pe('✅')} <b>Coin Reset Completed!</b>\n\n"
+        f"{pe('👥')} <b>Updated Users (above 5,000): {res.modified_count}</b>\n"
+        f"{pe('🪙')} <b>New Coin Balance: 5,000.00</b>\n"
+        f"<i>Users with 5,000 or fewer coins were not changed.</i>",
+        reply_to=message.id
+    )
 
 @app.on_message(filters.command(["addcoins", "removecoins"]))
 async def coins_mod_cmd(client: Client, message: Message):
@@ -5170,14 +5166,14 @@ async def group_activity_handler(client: Client, message: Message):
 
 # ================= PRIVATE MESSAGES & STATES =================
 @app.on_message(filters.private & ~filters.command([
-    "start", "help", "lang", "verify", "affiliate", "leaderboard", "daily", "weekly", "monthly", "top",
+    "start", "help", "lang", "verify", "affiliate", "leaderboard", "daily", "weekly", "monthly",
     "draw", "support", "withdraw", "close", "profile", "stats", "race", "refferal",
     "addreffer", "resetamount", "givewayref", "givewaycheck", "giveaway", "startdraw",
     "adminhelp", "setreward", "setdraw", "setminwd", "setminbet", "setduoprize", "duoprizes",
     "access", "revoke", "approveall", "addbal", "removebal", "addcoins", "removecoins", "coinsreport",
     "balancereport", "report", "reportbot", "broadcast", "bonus", "tip", "bj", "blackjack",
-    "plinko", "mines", "duo", "reqduo", "duolb", "rep", "duoname", "duostyle", "unduo",
-    "anonymous", "announumus", "botban", "botunban", "unmuteall", "sendverify"
+    "plinko", "mines",
+    "anonymous", "announumus", "coinresetall" , "botban", "botunban", "unmuteall", "sendverify", "addadmin" , "removeadmin" , "adminlist"
 ]))
 async def private_states_handler(client: Client, message: Message):
     if not message.from_user:
@@ -6678,39 +6674,206 @@ async def _api_rain_join(request: web.Request) -> web.Response:
 PLINKO_BUCKETS = [3.0, 2.0, 1.5, 0.5, 0.2, 0.5, 1.5, 2.0, 3.0]
 PLINKO_WEIGHTS = [3, 8, 15, 24, 28, 24, 15, 8, 3]
 
-
 async def _plinko_app_page(request: web.Request) -> web.Response:
     html_page = """<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Plinko</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #f8fafc; margin: 0; padding: 14px; text-align: center; }
-    .box { max-width: 420px; margin: 0 auto; background: #1e293b; border-radius: 18px; padding: 16px; box-shadow: 0 14px 36px rgba(0,0,0,0.45); }
-    h2 { margin: 4px 0 6px; }
-    #bal { font-size: 15px; color: #94a3b8; margin: 0 0 10px; font-weight: 600; }
-    canvas { width: 100%; max-width: 360px; height: auto; background: #0f172a; border-radius: 14px; display: block; margin: 0 auto 12px; border: 1px solid rgba(148,163,184,0.18); }
-    .controls { display: flex; gap: 8px; justify-content: center; align-items: center; }
-    input { width: 120px; padding: 10px 12px; border-radius: 10px; border: 1px solid #334155; background: #0f172a; color: #fff; font-size: 15px; font-weight: 700; text-align: center; }
-    button { flex: 1; max-width: 170px; padding: 11px 16px; border-radius: 10px; border: none; font-size: 15px; background: linear-gradient(135deg, #22c55e, #16a34a); color: #052e16; font-weight: 800; cursor: pointer; }
-    button:disabled { opacity: 0.55; cursor: not-allowed; }
-    #res { margin: 10px 0 0; font-size: 15px; font-weight: 700; min-height: 22px; color: #4ade80; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #162238 0%, #0b1120 70%);
+      color: #f8fafc;
+      margin: 0;
+      padding: 12px;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+    }
+    .app {
+      width: 100%;
+      max-width: 410px;
+      background: #131c2e;
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      border-radius: 20px;
+      padding: 14px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+    .pe-ico {
+      width: 20px;
+      height: 20px;
+      vertical-align: -4px;
+      object-fit: contain;
+      display: inline-block;
+    }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+    }
+    .bal-pill {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: #0b1322;
+      border: 1px solid rgba(34, 197, 94, 0.3);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #4ade80;
+    }
+    .history {
+      display: flex;
+      gap: 6px;
+      justify-content: flex-end;
+      min-height: 24px;
+      margin-bottom: 10px;
+      overflow: hidden;
+    }
+    .hist-pill {
+      padding: 3px 9px;
+      border-radius: 7px;
+      font-size: 11px;
+      font-weight: 800;
+      color: #fff;
+      animation: popIn 0.2s ease;
+    }
+    @keyframes popIn {
+      0% { transform: scale(0.7); opacity: 0; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .board-wrap {
+      background: #0b1220;
+      border-radius: 16px;
+      padding: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.05);
+      margin-bottom: 12px;
+    }
+    canvas {
+      width: 100%;
+      max-width: 368px;
+      height: auto;
+      display: block;
+      margin: 0 auto;
+      border-radius: 10px;
+    }
+    .controls {
+      background: #0d1526;
+      border-radius: 14px;
+      padding: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .field label {
+      display: block;
+      font-size: 11px;
+      color: #94a3b8;
+      margin-bottom: 5px;
+      font-weight: 600;
+    }
+    .input-group {
+      display: flex;
+      background: #080e1a;
+      border: 1px solid #26344d;
+      border-radius: 10px;
+      overflow: hidden;
+      margin-bottom: 10px;
+    }
+    .input-group input {
+      width: 100%;
+      background: #080e1a;
+      color: #fff;
+      border: none;
+      padding: 10px 12px;
+      font-size: 15px;
+      font-weight: 700;
+      outline: none;
+    }
+    .quick-btn {
+      background: #1e293b;
+      color: #cbd5e1;
+      border: none;
+      border-left: 1px solid #26344d;
+      padding: 0 13px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .quick-btn:active { background: #334155; }
+    .drop-btn {
+      width: 100%;
+      padding: 13px;
+      border-radius: 12px;
+      border: none;
+      font-size: 15px;
+      font-weight: 800;
+      background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%);
+      color: #052e16;
+      box-shadow: 0 6px 20px rgba(34, 197, 94, 0.35);
+      cursor: pointer;
+      transition: transform 0.1s ease, opacity 0.2s;
+    }
+    .drop-btn:active { transform: scale(0.98); }
+    .drop-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .status {
+      text-align: center;
+      font-size: 13px;
+      font-weight: 700;
+      color: #cbd5e1;
+      margin-top: 8px;
+      min-height: 20px;
+    }
+    .status.win { color: #4ade80; }
+    .status.lose { color: #f87171; }
   </style>
 </head>
 <body>
-  <div class="box">
-    <h2>🎮 Plinko</h2>
-    <p id="bal">Loading balance...</p>
-    <canvas id="board" width="360" height="330"></canvas>
-    <div class="controls">
-      <input id="bet" type="number" min="1" step="1" value="50" />
-      <button id="dropBtn" onclick="dropBall()">Drop Ball</button>
+  <div class="app">
+    <div class="topbar">
+      <div class="brand">
+        <img class="pe-ico" src="/api/emoji/5258508428212445001" onerror="this.replaceWith(document.createTextNode('🎮'))" />
+        <span>PLINKO</span>
+      </div>
+      <div class="bal-pill" id="bal">
+        <img class="pe-ico" src="/api/emoji/4918300654197277832" onerror="this.replaceWith(document.createTextNode('🪙'))" />
+        <span id="balNum">...</span>
+      </div>
     </div>
-    <p id="res"></p>
+
+    <div class="history" id="history"></div>
+
+    <div class="board-wrap">
+      <canvas id="board" width="368" height="336"></canvas>
+    </div>
+
+    <div class="controls">
+      <div class="field">
+        <label>Bet Amount (Coins)</label>
+        <div class="input-group">
+          <input id="bet" type="number" min="1" step="1" value="50" />
+          <button class="quick-btn" onclick="adjBet(0.5)">½</button>
+          <button class="quick-btn" onclick="adjBet(2)">2x</button>
+        </div>
+      </div>
+      <button id="dropBtn" class="drop-btn" onclick="dropBall()">Drop Ball</button>
+      <div id="res" class="status">Drop a ball to hit multipliers</div>
+    </div>
   </div>
+
   <script>
     const tgApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
     if (tgApp) { tgApp.ready(); tgApp.expand(); }
@@ -6720,13 +6883,41 @@ async def _plinko_app_page(request: web.Request) -> web.Response:
     const ctx = canvas.getContext("2d");
     const ROWS = 8;
     const BUCKETS = [3.0, 2.0, 1.5, 0.5, 0.2, 0.5, 1.5, 2.0, 3.0];
-    const BUCKET_COLORS = ["#ef4444", "#f97316", "#eab308", "#3b82f6", "#64748b", "#3b82f6", "#eab308", "#f97316", "#ef4444"];
-    const startY = 36;
+    const BUCKET_COLORS = ["#ef4444", "#f97316", "#eab308", "#3b82f6", "#475569", "#3b82f6", "#eab308", "#f97316", "#ef4444"];
+    const startY = 34;
     const rowGap = 31;
     const colGap = 36;
 
+    let currentBal = 0;
     let activeBall = null;
-    let highlightBucket = -1;
+    let trail = [];
+    let pegFlashes = {};
+    let bucketBounce = { idx: -1, offset: 0 };
+    let historyList = [];
+
+    function haptic(type) {
+      if (tgApp && tgApp.HapticFeedback) {
+        if (type === "win") tgApp.HapticFeedback.notificationOccurred("success");
+        else if (type === "lose") tgApp.HapticFeedback.notificationOccurred("error");
+        else tgApp.HapticFeedback.impactOccurred("light");
+      }
+    }
+
+    function adjBet(mult) {
+      const el = document.getElementById("bet");
+      let val = Math.max(1, Math.floor(parseFloat(el.value || "50") * mult));
+      if (currentBal > 0 && val > currentBal) val = Math.floor(currentBal);
+      el.value = Math.max(1, val);
+    }
+
+    function addHistory(mult, bucketIdx) {
+      historyList.unshift({ mult, color: BUCKET_COLORS[bucketIdx] || "#475569" });
+      if (historyList.length > 6) historyList.pop();
+      const el = document.getElementById("history");
+      el.innerHTML = historyList.map(h =>
+        `<span class="hist-pill" style="background:${h.color}">${h.mult}x</span>`
+      ).join("");
+    }
 
     function getPegPos(row, col) {
       const count = row + 3;
@@ -6738,68 +6929,107 @@ async def _plinko_app_page(request: web.Request) -> web.Response:
 
     function drawBoard() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      // Draw pegs
+
+      const now = performance.now();
       for (let r = 0; r < ROWS; r++) {
         for (let c = 0; c < r + 3; c++) {
           const p = getPegPos(r, c);
+          const key = `${r}_${c}`;
+          const flashAge = pegFlashes[key] ? (now - pegFlashes[key]) : 999;
+          const isFlashing = flashAge < 220;
+          if (isFlashing) {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 8, 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(250, 204, 21, 0.28)";
+            ctx.fill();
+          }
           ctx.beginPath();
           ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
-          ctx.fillStyle = "#e2e8f0";
+          ctx.fillStyle = isFlashing ? "#fde047" : "#cbd5e1";
           ctx.fill();
         }
       }
-      // Draw multiplier buckets
-      const bWidth = 34;
-      const totalW = BUCKETS.length * (bWidth + 4) - 4;
+
+      const bWidth = 35;
+      const bGap = 4;
+      const totalW = BUCKETS.length * (bWidth + bGap) - bGap;
       const bx0 = (canvas.width - totalW) / 2;
-      const by = startY + ROWS * rowGap + 6;
+      const by = startY + ROWS * rowGap + 10;
+
       for (let i = 0; i < BUCKETS.length; i++) {
-        const bx = bx0 + i * (bWidth + 4);
-        ctx.fillStyle = BUCKET_COLORS[i];
-        ctx.globalAlpha = (highlightBucket === i) ? 1.0 : 0.8;
+        const bx = bx0 + i * (bWidth + bGap);
+        const yOff = (bucketBounce.idx === i) ? bucketBounce.offset : 0;
+
+        ctx.fillStyle = "rgba(0,0,0,0.45)";
         ctx.beginPath();
-        ctx.roundRect(bx, by, bWidth, 28, 6);
+        ctx.roundRect(bx, by + yOff + 4, bWidth, 28, 7);
+        ctx.fill();
+
+        ctx.fillStyle = BUCKET_COLORS[i];
+        ctx.globalAlpha = (bucketBounce.idx === i) ? 1.0 : 0.88;
+        ctx.beginPath();
+        ctx.roundRect(bx, by + yOff, bWidth, 28, 7);
         ctx.fill();
         ctx.globalAlpha = 1.0;
+
         ctx.fillStyle = "#ffffff";
-        ctx.font = "bold 11px system-ui";
+        ctx.font = "800 11px system-ui";
         ctx.textAlign = "center";
-        ctx.fillText(BUCKETS[i] + "x", bx + bWidth / 2, by + 18);
+        ctx.fillText(BUCKETS[i] + "x", bx + bWidth / 2, by + yOff + 18);
       }
-      // Draw active ball
+
+      for (let i = 0; i < trail.length; i++) {
+        const tp = trail[i];
+        const alpha = (i + 1) / (trail.length + 1) * 0.45;
+        ctx.beginPath();
+        ctx.arc(tp.x, tp.y, 4 + (i / trail.length) * 2, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(250, 204, 21, ${alpha})`;
+        ctx.fill();
+      }
+
       if (activeBall) {
         ctx.beginPath();
-        ctx.arc(activeBall.x, activeBall.y, 7, 0, Math.PI * 2);
+        ctx.arc(activeBall.x, activeBall.y, 7.5, 0, Math.PI * 2);
         ctx.fillStyle = "#facc15";
         ctx.shadowColor = "#facc15";
-        ctx.shadowBlur = 10;
+        ctx.shadowBlur = 14;
         ctx.fill();
         ctx.shadowBlur = 0;
       }
     }
 
     function animatePath(pathDirs, targetBucket, onDone) {
-      const waypoints = [{ x: canvas.width / 2, y: 12 }];
+      const waypoints = [{ x: canvas.width / 2, y: 10, peg: null }];
       let pos = 0;
       for (let r = 0; r < ROWS; r++) {
         const step = pathDirs[r] ? 1 : 0;
+        const pegCol = pos + 1;
         pos += step;
-        const p = getPegPos(r, pos + 1);
-        waypoints.push({ x: p.x + (step ? 6 : -6), y: p.y - 6 });
+        const p = getPegPos(r, pegCol);
+        waypoints.push({ x: p.x + (step ? 7 : -7), y: p.y - 5, peg: `${r}_${pegCol}` });
       }
-      const bWidth = 34;
-      const totalW = BUCKETS.length * (bWidth + 4) - 4;
+      const bWidth = 35;
+      const bGap = 4;
+      const totalW = BUCKETS.length * (bWidth + bGap) - bGap;
       const bx0 = (canvas.width - totalW) / 2;
-      const by = startY + ROWS * rowGap + 18;
-      waypoints.push({ x: bx0 + targetBucket * (bWidth + 4) + bWidth / 2, y: by });
+      const by = startY + ROWS * rowGap + 22;
+      waypoints.push({ x: bx0 + targetBucket * (bWidth + bGap) + bWidth / 2, y: by, peg: null });
 
       let seg = 0;
       let t = 0;
+      trail = [];
+      bucketBounce = { idx: -1, offset: 0 };
+
       function frame() {
         if (seg >= waypoints.length - 1) {
-          highlightBucket = targetBucket;
           activeBall = null;
+          trail = [];
+          bucketBounce = { idx: targetBucket, offset: 5 };
           drawBoard();
+          setTimeout(() => {
+            bucketBounce = { idx: targetBucket, offset: 0 };
+            drawBoard();
+          }, 160);
           onDone();
           return;
         }
@@ -6809,44 +7039,68 @@ async def _plinko_app_page(request: web.Request) -> web.Response:
         const ease = t < 1 ? t : 1;
         activeBall = {
           x: a.x + (b.x - a.x) * ease,
-          y: a.y + (b.y - a.y) * ease - Math.sin(ease * Math.PI) * 6
+          y: a.y + (b.y - a.y) * ease - Math.sin(ease * Math.PI) * 7
         };
+        trail.push({ x: activeBall.x, y: activeBall.y });
+        if (trail.length > 7) trail.shift();
+
+        if (t >= 1) {
+          if (b.peg) pegFlashes[b.peg] = performance.now();
+          seg++;
+          t = 0;
+        }
         drawBoard();
-        if (t >= 1) { seg++; t = 0; }
         requestAnimationFrame(frame);
       }
       requestAnimationFrame(frame);
     }
 
+    function setStatus(txt, cls = "") {
+      const el = document.getElementById("res");
+      el.className = "status " + cls;
+      el.textContent = txt;
+    }
+
     function refreshBal() {
-      fetch(`/api/webapp/balance?uid=${encodeURIComponent(uid)}`).then(r => r.json()).then(d => {
-        if (d.ok) document.getElementById("bal").textContent = `Coin Balance: ${Number(d.coin_balance).toFixed(2)}`;
-      });
+      fetch(`/api/webapp/balance?uid=${encodeURIComponent(uid)}`)
+        .then(r => r.json())
+        .then(d => {
+          if (d.ok) {
+            currentBal = Number(d.coin_balance);
+            document.getElementById("balNum").textContent = currentBal.toFixed(2);
+          }
+        });
     }
 
     function dropBall() {
       const btn = document.getElementById("dropBtn");
       const bet = parseFloat(document.getElementById("bet").value || "0");
       btn.disabled = true;
-      highlightBucket = -1;
-      document.getElementById("res").textContent = "Dropping...";
+      haptic("tap");
+      setStatus("Dropping ball...");
       fetch("/api/webapp/plinko/play", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ uid: uid, bet: bet, initData: tgApp ? tgApp.initData : "" })
-      }).then(r => r.json()).then(d => {
+      })
+      .then(r => r.json())
+      .then(d => {
         if (!d.ok) {
-          document.getElementById("res").textContent = d.error || "Error";
+          setStatus(d.error || "Error", "lose");
           btn.disabled = false;
           return;
         }
         animatePath(d.path || [0,1,0,1,0,1,0,1], d.bucket, () => {
-          document.getElementById("res").textContent = `Multiplier ${d.mult}x → Payout: ${Number(d.payout).toFixed(2)} Coins`;
+          addHistory(d.mult, d.bucket);
+          const isWin = d.mult >= 1.0;
+          haptic(isWin ? "win" : "lose");
+          setStatus(`${d.mult}x → Payout: ${Number(d.payout).toFixed(2)} Coins`, isWin ? "win" : "lose");
           refreshBal();
           btn.disabled = false;
         });
-      }).catch(() => {
-        document.getElementById("res").textContent = "Network error.";
+      })
+      .catch(() => {
+        setStatus("Network error.", "lose");
         btn.disabled = false;
       });
     }
@@ -6864,103 +7118,455 @@ async def _mines_app_page(request: web.Request) -> web.Response:
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Mines</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
-    body { font-family: system-ui, sans-serif; background: #0b1120; color: #f8fafc; margin: 0; padding: 20px; text-align: center; }
-    .box { max-width: 420px; margin: 0 auto; background: #1e293b; border-radius: 16px; padding: 20px; }
-    .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 16px 0; }
-    .tile { aspect-ratio: 1; background: #334155; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 20px; cursor: pointer; user-select: none; }
-    .tile.safe { background: #16a34a; }
-    .tile.mine { background: #dc2626; }
-    input, button { padding: 10px 14px; border-radius: 10px; border: none; font-size: 15px; margin: 4px; }
-    input { width: 100px; background: #0f172a; color: #fff; }
-    button { background: #3b82f6; color: #fff; font-weight: 700; cursor: pointer; }
-    button.cash { background: #22c55e; color: #052e16; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #162238 0%, #0b1120 70%);
+      color: #f8fafc;
+      margin: 0;
+      padding: 12px;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+    }
+    .app {
+      width: 100%;
+      max-width: 410px;
+      background: #131c2e;
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      border-radius: 20px;
+      padding: 14px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+    .pe-ico {
+      width: 20px;
+      height: 20px;
+      vertical-align: -4px;
+      object-fit: contain;
+      display: inline-block;
+    }
+    .pe-tile {
+      width: 30px;
+      height: 30px;
+      object-fit: contain;
+      display: block;
+    }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: 0.3px;
+    }
+    .bal-pill {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: #0b1322;
+      border: 1px solid rgba(34, 197, 94, 0.3);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #4ade80;
+    }
+    .stats-bar {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .stat-card {
+      background: #0d1526;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 12px;
+      padding: 8px 10px;
+      text-align: center;
+    }
+    .stat-lbl { font-size: 11px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; }
+    .stat-val { font-size: 16px; font-weight: 800; margin-top: 2px; color: #f8fafc; }
+    .stat-val.green { color: #4ade80; }
+    .grid-wrap {
+      background: #0b1220;
+      border-radius: 16px;
+      padding: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.05);
+      margin-bottom: 12px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
+    }
+    .tile {
+      aspect-ratio: 1;
+      background: linear-gradient(180deg, #2b3b55 0%, #1f2c42 100%);
+      border-radius: 10px;
+      border-bottom: 4px solid #141d2e;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 24px;
+      cursor: pointer;
+      user-select: none;
+      transition: transform 0.1s ease, background 0.18s ease, box-shadow 0.2s ease;
+    }
+    .tile:active:not(.revealed) {
+      transform: translateY(2px) scale(0.96);
+      border-bottom-width: 2px;
+    }
+    .tile.safe {
+      background: radial-gradient(circle, #15803d 0%, #0f3d24 100%);
+      border-bottom: 4px solid #092917;
+      box-shadow: 0 0 14px rgba(34, 197, 94, 0.45);
+      animation: popIn 0.22s ease;
+    }
+    .tile.mine {
+      background: radial-gradient(circle, #dc2626 0%, #7f1d1d 100%);
+      border-bottom: 4px solid #450a0a;
+      box-shadow: 0 0 16px rgba(239, 68, 68, 0.6);
+      animation: shake 0.35s ease;
+    }
+    .tile.dim-mine {
+      background: #2a1820;
+      border-bottom: 4px solid #1a0f14;
+      opacity: 0.72;
+    }
+    @keyframes popIn {
+      0% { transform: scale(0.75); }
+      70% { transform: scale(1.08); }
+      100% { transform: scale(1); }
+    }
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(-4px); }
+      50% { transform: translateX(4px); }
+      75% { transform: translateX(-3px); }
+    }
+    .controls {
+      background: #0d1526;
+      border-radius: 14px;
+      padding: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .row {
+      display: grid;
+      grid-template-columns: 1.3fr 1fr;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .field label {
+      display: block;
+      font-size: 11px;
+      color: #94a3b8;
+      margin-bottom: 4px;
+      font-weight: 600;
+    }
+    .input-group {
+      display: flex;
+      background: #080e1a;
+      border: 1px solid #26344d;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .input-group input, .field select {
+      width: 100%;
+      background: #080e1a;
+      color: #fff;
+      border: none;
+      padding: 9px 10px;
+      font-size: 14px;
+      font-weight: 700;
+      outline: none;
+    }
+    .field select {
+      border: 1px solid #26344d;
+      border-radius: 10px;
+    }
+    .quick-btn {
+      background: #1e293b;
+      color: #cbd5e1;
+      border: none;
+      border-left: 1px solid #26344d;
+      padding: 0 9px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .quick-btn:active { background: #334155; }
+    .action-btn {
+      width: 100%;
+      padding: 13px;
+      border-radius: 12px;
+      border: none;
+      font-size: 15px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: transform 0.1s ease, opacity 0.2s;
+    }
+    .action-btn:active { transform: scale(0.98); }
+    .btn-bet {
+      background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%);
+      color: #052e16;
+      box-shadow: 0 6px 20px rgba(34, 197, 94, 0.35);
+    }
+    .btn-cash {
+      background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+      color: #1c1917;
+      box-shadow: 0 6px 20px rgba(245, 158, 11, 0.35);
+    }
+    .action-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .status {
+      text-align: center;
+      font-size: 13px;
+      font-weight: 600;
+      color: #cbd5e1;
+      margin-top: 8px;
+      min-height: 20px;
+    }
+    .status.win { color: #4ade80; }
+    .status.lose { color: #f87171; }
   </style>
 </head>
 <body>
-  <div class="box">
-    <h2>💣 Mines</h2>
-    <p id="bal">Loading balance...</p>
-    <div>
-      <input id="bet" type="number" min="1" step="1" value="50" />
-      <input id="minesCount" type="number" min="1" max="20" step="1" value="3" />
-      <button onclick="startMines()">Start</button>
-      <button class="cash" onclick="cashoutMines()">Cashout</button>
+  <div class="app">
+    <div class="topbar">
+      <div class="brand">
+        <img class="pe-ico" src="/api/emoji/5879841310902324730" onerror="this.replaceWith(document.createTextNode('💣'))" />
+        <span>MINES</span>
+      </div>
+      <div class="bal-pill" id="bal">
+        <img class="pe-ico" src="/api/emoji/4918300654197277832" onerror="this.replaceWith(document.createTextNode('🪙'))" />
+        <span id="balNum">...</span>
+      </div>
     </div>
-    <p id="status"></p>
-    <div id="grid" class="grid"></div>
+
+    <div class="stats-bar">
+      <div class="stat-card">
+        <div class="stat-lbl">Multiplier</div>
+        <div class="stat-val" id="multVal">1.00x</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-lbl">Current Payout</div>
+        <div class="stat-val green" id="payoutVal">0.00</div>
+      </div>
+    </div>
+
+    <div class="grid-wrap">
+      <div id="grid" class="grid"></div>
+    </div>
+
+    <div class="controls">
+      <div class="row">
+        <div class="field">
+          <label>Bet Amount (Coins)</label>
+          <div class="input-group">
+            <input id="bet" type="number" min="1" step="1" value="50" />
+            <button class="quick-btn" onclick="adjBet(0.5)">½</button>
+            <button class="quick-btn" onclick="adjBet(2)">2x</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>Mines</label>
+          <select id="minesCount">
+            <option value="1">1 Mine</option>
+            <option value="2">2 Mines</option>
+            <option value="3" selected>3 Mines</option>
+            <option value="5">5 Mines</option>
+            <option value="8">8 Mines</option>
+            <option value="10">10 Mines</option>
+            <option value="15">15 Mines</option>
+            <option value="20">20 Mines</option>
+          </select>
+        </div>
+      </div>
+
+      <button id="mainBtn" class="action-btn btn-bet" onclick="handleMainBtn()">Bet &amp; Start</button>
+      <div id="status" class="status">Place your bet and uncover diamonds</div>
+    </div>
   </div>
+
   <script>
     const tgApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
     if (tgApp) { tgApp.ready(); tgApp.expand(); }
     const uid = new URLSearchParams(window.location.search).get("uid") || (tgApp && tgApp.initDataUnsafe && tgApp.initDataUnsafe.user ? tgApp.initDataUnsafe.user.id : "");
+
+    const PE = {
+      gem: `<img class="pe-tile" src="/api/emoji/5298988357538328017" onerror="this.replaceWith(document.createTextNode('💎'))" />`,
+      bomb: `<img class="pe-tile" src="/api/emoji/5879841310902324730" onerror="this.replaceWith(document.createTextNode('💣'))" />`,
+      money: `<img class="pe-ico" src="/api/emoji/5893473283696759404" onerror="this.replaceWith(document.createTextNode('💰'))" />`,
+      party: `<img class="pe-ico" src="/api/emoji/6023579259115674297" onerror="this.replaceWith(document.createTextNode('🎉'))" />`
+    };
+
     let sessionId = null;
-    function refreshBal() {
-      fetch(`/api/webapp/balance?uid=${encodeURIComponent(uid)}`).then(r => r.json()).then(d => {
-        if (d.ok) document.getElementById("bal").textContent = `Coin Balance: ${Number(d.coin_balance).toFixed(2)}`;
-      });
+    let currentBal = 0;
+    let isBusy = false;
+
+    function haptic(type) {
+      if (tgApp && tgApp.HapticFeedback) {
+        if (type === "win") tgApp.HapticFeedback.notificationOccurred("success");
+        else if (type === "lose") tgApp.HapticFeedback.notificationOccurred("error");
+        else tgApp.HapticFeedback.impactOccurred("light");
+      }
     }
-    function renderGrid(revealedSafe = [], mineHit = null) {
+
+    function adjBet(mult) {
+      if (sessionId) return;
+      const el = document.getElementById("bet");
+      let val = Math.max(1, Math.floor((parseFloat(el.value || "50") * mult)));
+      if (currentBal > 0 && val > currentBal) val = Math.floor(currentBal);
+      el.value = Math.max(1, val);
+    }
+
+    function setMainButton(playing, payoutText = "") {
+      const btn = document.getElementById("mainBtn");
+      document.getElementById("bet").disabled = playing;
+      document.getElementById("minesCount").disabled = playing;
+      if (playing) {
+        btn.className = "action-btn btn-cash";
+        btn.innerHTML = payoutText ? `${PE.money} Cashout ${payoutText}` : `${PE.money} Cashout`;
+      } else {
+        btn.className = "action-btn btn-bet";
+        btn.textContent = "Bet & Start";
+      }
+    }
+
+    function setStatus(htmlTxt, cls = "") {
+      const el = document.getElementById("status");
+      el.className = "status " + cls;
+      el.innerHTML = htmlTxt;
+    }
+
+    function refreshBal() {
+      fetch(`/api/webapp/balance?uid=${encodeURIComponent(uid)}`)
+        .then(r => r.json())
+        .then(d => {
+          if (d.ok) {
+            currentBal = Number(d.coin_balance);
+            document.getElementById("balNum").textContent = currentBal.toFixed(2);
+          }
+        });
+    }
+
+    function renderGrid(revealedSafe = [], mineHit = null, allMines = []) {
       const g = document.getElementById("grid");
       g.innerHTML = "";
       for (let i = 0; i < 25; i++) {
         const el = document.createElement("div");
         el.className = "tile";
-        if (mineHit === i) { el.classList.add("mine"); el.textContent = "💣"; }
-        else if (revealedSafe.includes(i)) { el.classList.add("safe"); el.textContent = "💎"; }
+        if (mineHit === i) {
+          el.classList.add("mine", "revealed");
+          el.innerHTML = PE.bomb;
+        } else if (revealedSafe.includes(i)) {
+          el.classList.add("safe", "revealed");
+          el.innerHTML = PE.gem;
+        } else if (allMines.includes(i)) {
+          el.classList.add("dim-mine", "revealed");
+          el.innerHTML = PE.bomb;
+        }
         el.onclick = () => pickTile(i);
         g.appendChild(el);
       }
     }
+
+    function handleMainBtn() {
+      if (sessionId) cashoutMines();
+      else startMines();
+    }
+
     function startMines() {
+      if (isBusy) return;
       const bet = parseFloat(document.getElementById("bet").value || "0");
       const mines = parseInt(document.getElementById("minesCount").value || "3", 10);
+      isBusy = true;
+      setStatus("Starting game...");
       fetch("/api/webapp/mines/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ uid: uid, bet: bet, mines: mines, initData: tgApp ? tgApp.initData : "" })
-      }).then(r => r.json()).then(d => {
-        if (!d.ok) { document.getElementById("status").textContent = d.error || "Error"; return; }
+      })
+      .then(r => r.json())
+      .then(d => {
+        isBusy = false;
+        if (!d.ok) { setStatus(d.error || "Error", "lose"); return; }
+        haptic("tap");
         sessionId = d.session_id;
-        document.getElementById("status").textContent = "Game started! Pick safe tiles.";
+        document.getElementById("multVal").textContent = "1.00x";
+        document.getElementById("payoutVal").textContent = bet.toFixed(2);
+        setMainButton(true, bet.toFixed(2));
+        setStatus("Pick a tile to find diamonds");
         renderGrid([]);
         refreshBal();
-      });
+      })
+      .catch(() => { isBusy = false; setStatus("Network error", "lose"); });
     }
+
     function pickTile(idx) {
-      if (!sessionId) return;
+      if (!sessionId || isBusy) return;
+      isBusy = true;
       fetch("/api/webapp/mines/pick", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ uid: uid, session_id: sessionId, index: idx })
-      }).then(r => r.json()).then(d => {
-        if (!d.ok) { document.getElementById("status").textContent = d.error || "Error"; return; }
+      })
+      .then(r => r.json())
+      .then(d => {
+        isBusy = false;
+        if (!d.ok) { setStatus(d.error || "Error", "lose"); return; }
         if (d.hit_mine) {
+          haptic("lose");
           sessionId = null;
-          renderGrid(d.revealed || [], idx);
-          document.getElementById("status").textContent = "Boom! Hit a mine.";
+          renderGrid(d.revealed || [], idx, d.all_mines || []);
+          document.getElementById("multVal").textContent = "0.00x";
+          document.getElementById("payoutVal").textContent = "0.00";
+          setMainButton(false);
+          setStatus("Boom! You hit a mine.", "lose");
         } else {
+          haptic("tap");
           renderGrid(d.revealed || [], null);
-          document.getElementById("status").textContent = `Safe! Current payout: ${Number(d.current_payout).toFixed(2)} (${d.mult}x)`;
+          document.getElementById("multVal").textContent = `${d.mult}x`;
+          document.getElementById("payoutVal").textContent = Number(d.current_payout).toFixed(2);
+          setMainButton(true, Number(d.current_payout).toFixed(2));
+          setStatus("Safe! Cashout or keep going.", "win");
         }
-      });
+      })
+      .catch(() => { isBusy = false; setStatus("Network error", "lose"); });
     }
+
     function cashoutMines() {
-      if (!sessionId) return;
+      if (!sessionId || isBusy) return;
+      isBusy = true;
       fetch("/api/webapp/mines/cashout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ uid: uid, session_id: sessionId })
-      }).then(r => r.json()).then(d => {
-        if (!d.ok) { document.getElementById("status").textContent = d.error || "Error"; return; }
+      })
+      .then(r => r.json())
+      .then(d => {
+        isBusy = false;
+        if (!d.ok) { setStatus(d.error || "Error", "lose"); return; }
+        haptic("win");
         sessionId = null;
-        document.getElementById("status").textContent = `Cashed out ${Number(d.payout).toFixed(2)} Coins!`;
+        if (d.all_mines) renderGrid(d.revealed || [], null, d.all_mines);
+        setMainButton(false);
+        setStatus(`${PE.party} Cashed out ${Number(d.payout).toFixed(2)} Coins!`, "win");
         refreshBal();
-      });
+      })
+      .catch(() => { isBusy = false; setStatus("Network error", "lose"); });
     }
+
     renderGrid([]);
     refreshBal();
   </script>
@@ -7057,13 +7663,24 @@ async def _api_webapp_mines_pick(request: web.Request) -> web.Response:
     if idx in sess["mines"]:
         active_webapp_sessions.pop(sid, None)
         await update_coin_stats(sess["uid"], sess["bet"], 0.0)
-        return web.json_response({"ok": True, "hit_mine": True, "revealed": sess["revealed"]})
+        return web.json_response({
+            "ok": True,
+            "hit_mine": True,
+            "revealed": sess["revealed"],
+            "all_mines": list(sess["mines"])
+        })
     if idx not in sess["revealed"]:
         sess["revealed"].append(idx)
     hits = len(sess["revealed"])
     mult = round(1.0 + (hits * 0.25 * (sess["mines_cnt"] / 3.0)), 2)
     curr_payout = round(sess["bet"] * mult, 2)
-    return web.json_response({"ok": True, "hit_mine": False, "revealed": sess["revealed"], "mult": mult, "current_payout": curr_payout})
+    return web.json_response({
+        "ok": True,
+        "hit_mine": False,
+        "revealed": sess["revealed"],
+        "mult": mult,
+        "current_payout": curr_payout
+    })
 
 
 async def _api_webapp_mines_cashout(request: web.Request) -> web.Response:
@@ -7083,7 +7700,95 @@ async def _api_webapp_mines_cashout(request: web.Request) -> web.Response:
     if payout > 0:
         await users_db.update_one({"user_id": sess["uid"]}, {"$inc": {"coin_balance": payout}})
     await update_coin_stats(sess["uid"], sess["bet"], max(0.0, payout - sess["bet"]))
-    return web.json_response({"ok": True, "payout": payout})
+    return web.json_response({
+        "ok": True,
+        "payout": payout,
+        "revealed": sess["revealed"],
+        "all_mines": list(sess["mines"])
+    })
+
+EMOJI_MEDIA_CACHE: dict[str, tuple[bytes, str]] = {}
+
+
+async def _api_premium_emoji(request: web.Request) -> web.Response:
+    eid = request.match_info.get("eid", "").strip()
+    if not eid.isdigit():
+        return web.Response(status=400, text="Invalid emoji id")
+
+    if eid in EMOJI_MEDIA_CACHE:
+        raw_bytes, ctype = EMOJI_MEDIA_CACHE[eid]
+        return web.Response(
+            body=raw_bytes,
+            content_type=ctype,
+            headers={"Cache-Control": "public, max-age=86400"}
+        )
+
+    try:
+        stickers = await tg("getCustomEmojiStickers", custom_emoji_ids=[eid], retries=0)
+        if not stickers:
+            return web.Response(status=404, text="Not found")
+        st = stickers[0]
+
+        if st.get("is_animated") and not st.get("is_video"):
+            thumb = st.get("thumbnail") or st.get("thumb") or {}
+            file_id = thumb.get("file_id") or st.get("file_id")
+            ctype = "image/webp"
+        elif st.get("is_video"):
+            file_id = st.get("file_id")
+            ctype = "video/webm"
+        else:
+            file_id = st.get("file_id")
+            ctype = "image/webp"
+
+        f_info = await tg("getFile", file_id=file_id, retries=0)
+        f_path = f_info.get("file_path")
+        if not f_path:
+            return web.Response(status=404, text="File path missing")
+
+        file_url = f"https://api.telegram.org/file/bot{BOT_TOKEN}/{f_path}"
+        s = await get_session()
+        async with s.get(file_url, timeout=8) as resp:
+            if resp.status != 200:
+                return web.Response(status=502, text="Download failed")
+            raw_bytes = await resp.read()
+
+        if f_path.endswith(".webm"):
+            ctype = "video/webm"
+        elif f_path.endswith(".webp"):
+            ctype = "image/webp"
+
+        EMOJI_MEDIA_CACHE[eid] = (raw_bytes, ctype)
+        return web.Response(
+            body=raw_bytes,
+            content_type=ctype,
+            headers={"Cache-Control": "public, max-age=86400"}
+        )
+    except Exception as e:
+        return web.Response(status=500, text=str(e))
+
+
+async def start_web_server():
+    port = int(os.environ.get("PORT", 8080))
+    web_app = web.Application()
+    web_app.router.add_get("/", lambda r: web.Response(text="OK"))
+    web_app.router.add_get("/verify-app", _verify_app_page)
+    web_app.router.add_post("/api/verify-auto", _api_verify_auto)
+    web_app.router.add_get("/rain-app", _rain_app_page)
+    web_app.router.add_get("/api/rain/status", _api_rain_status)
+    web_app.router.add_post("/api/rain/join", _api_rain_join)
+    web_app.router.add_get("/plinko-app", _plinko_app_page)
+    web_app.router.add_get("/mines-app", _mines_app_page)
+    web_app.router.add_get("/api/webapp/balance", _api_webapp_balance)
+    web_app.router.add_post("/api/webapp/plinko/play", _api_webapp_plinko_play)
+    web_app.router.add_post("/api/webapp/mines/start", _api_webapp_mines_start)
+    web_app.router.add_post("/api/webapp/mines/pick", _api_webapp_mines_pick)
+    web_app.router.add_post("/api/webapp/mines/cashout", _api_webapp_mines_cashout)
+    web_app.router.add_get("/api/emoji/{eid}", _api_premium_emoji)
+    runner = web.AppRunner(web_app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+    print(f"🌐 Web server running on 0.0.0.0:{port}")
 
 
 async def start_web_server():
