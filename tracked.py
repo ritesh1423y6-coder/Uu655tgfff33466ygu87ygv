@@ -5098,41 +5098,50 @@ async def join_request_handler(client: Client, request: ChatJoinRequest):
         pass
 
 
-@app.on_message(filters.group)
+@app.on_message(filters.group & ~filters.dice)
 async def group_activity_handler(client: Client, message: Message):
     if not message.from_user or message.from_user.is_bot:
         return
     uid = message.from_user.id
     chat_id = message.chat.id
 
-    if uid in pending_join_requests:
+    if not await is_admin(uid) and not await is_group_authorized(chat_id):
+        return
+
+    sender_full = ((message.from_user.first_name or "") + (f" {message.from_user.last_name}" if message.from_user.last_name else "")).strip()
+    msg_content = message.text or message.caption or ""
+    if _has_banned_casino_tag(msg_content) or _has_banned_casino_tag(sender_full):
         try:
             await message.delete()
         except Exception:
             pass
+        warn = await send_msg(
+            chat_id,
+            f"{pe('⚠️')} <b>{mention(uid, sender_full)}, only <code>@redcube</code> is allowed! Other casino @tags are not permitted.</b>",
+            reply_to=None
+        )
+        if warn and "message_id" in warn:
+            asyncio.create_task(_delete_after_delay(chat_id, warn["message_id"], 60.0))
         return
 
-    is_adm = await is_admin(uid)
-    if not is_adm and not await is_group_authorized(chat_id):
-        return
-
-    # 1) Anti-other-casino @tag in user's Telegram Name (only @redcube allowed)
-    if not is_adm:
-        full_name = f"{message.from_user.first_name or ''} {message.from_user.last_name or ''}"
-        name_tags = re.findall(r"@[a-zA-Z0-9_]{3,}", full_name)
-        disallowed_tags = [t for t in name_tags if t.lower() != REQUIRED_USERNAME_TAG.lower()]
-        if disallowed_tags:
+    if message.text:
+        t_low = message.text.lower()
+        if any(p in t_low for p in BANNED_PROMOS):
             try:
                 await message.delete()
             except Exception:
                 pass
-            warn_msg = await send_msg(
-                chat_id,
-                f"{pe('⚠️')} <b>{mention(uid, message.from_user.first_name)}, other casino/channel tags in your name are not allowed!</b>\n"
-            )
-            if warn_msg and "message_id" in warn_msg:
-                asyncio.create_task(del_msg_later(chat_id, warn_msg["message_id"], delay=60))
             return
+
+    await get_or_create_user(uid, message.from_user)
+    today = str(datetime.date.today())
+    await activity_db.update_one(
+        {"user_id": uid, "group_id": chat_id, "date": today},
+        {"$inc": {"message_count": 1}},
+        upsert=True
+    )
+    asyncio.create_task(process_duo_message_activity(uid, message.from_user))
+
 
     # 2) Self-Roll detection for active games
     if message.dice and uid in user_match:
