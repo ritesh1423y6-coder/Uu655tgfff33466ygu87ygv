@@ -5105,24 +5105,26 @@ async def group_activity_handler(client: Client, message: Message):
     uid = message.from_user.id
     chat_id = message.chat.id
 
-    if not await is_admin(uid) and not await is_group_authorized(chat_id):
+    is_adm = await is_admin(uid)
+    if not is_adm and not await is_group_authorized(chat_id):
         return
 
-    sender_full = ((message.from_user.first_name or "") + (f" {message.from_user.last_name}" if message.from_user.last_name else "")).strip()
-    msg_content = message.text or message.caption or ""
-    if _has_banned_casino_tag(msg_content) or _has_banned_casino_tag(sender_full):
-        try:
-            await message.delete()
-        except Exception:
-            pass
-        warn = await send_msg(
-            chat_id,
-            f"{pe('⚠️')} <b>{mention(uid, sender_full)}, only <code>@redcube</code> is allowed! Other casino @tags are not permitted.</b>",
-            reply_to=None
-        )
-        if warn and "message_id" in warn:
-            asyncio.create_task(_delete_after_delay(chat_id, warn["message_id"], 60.0))
-        return
+    if not is_adm:
+        full_name = f"{message.from_user.first_name or ''} {message.from_user.last_name or ''}"
+        name_tags = re.findall(r"@[a-zA-Z0-9_]{3,}", full_name)
+        disallowed_tags = [t for t in name_tags if t.lower() != REQUIRED_USERNAME_TAG.lower()]
+        if disallowed_tags:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            warn_msg = await send_msg(
+                chat_id,
+                f"{pe('⚠️')} <b>{mention(uid, message.from_user.first_name)}, other casino/channel tags in your name are not allowed!</b>\n"
+            )
+            if warn_msg and "message_id" in warn_msg:
+                asyncio.create_task(_delete_after_delay(chat_id, warn_msg["message_id"], 60))
+            return
 
     if message.text:
         t_low = message.text.lower()
@@ -5135,11 +5137,13 @@ async def group_activity_handler(client: Client, message: Message):
 
     await get_or_create_user(uid, message.from_user)
     today = str(datetime.date.today())
-    await activity_db.update_one(
+    res = await activity_db.update_one(
         {"user_id": uid, "group_id": chat_id, "date": today},
         {"$inc": {"message_count": 1}},
         upsert=True
     )
+    if res.matched_count == 0 and res.upserted_id is None:
+        print(f"[activity_db warn] chat={chat_id} uid={uid} not updated")
     asyncio.create_task(process_duo_message_activity(uid, message.from_user))
 
 
@@ -5607,13 +5611,27 @@ async def _process_callback_async(client: Client, callback_query: CallbackQuery)
             await edit_msg(msg.chat.id, msg.id, f"{pe('✅')} <b>Duo card style updated to <b>{html.escape(DUO_STYLES[style_key])}</b>!</b>")
         return
 
-    # -------- RAIN JOIN FALLBACK --------
+      # -------- RAIN JOIN FALLBACK --------
     if data.startswith("rain_join_"):
         event_id = data.replace("rain_join_", "", 1)
         event = await rain_db.find_one({"_id": event_id})
         if not event:
             return await answer_cb(cb_id, "This Rain event has ended!", show_alert=True)
-        bot_uname = BOT_USERNAME or (BOT_TOKEN.split(":")[0] if ":" in BOT_TOKEN else "Bot")
+        if uid in event.get("participants", []):
+            return await answer_cb(cb_id, "you have already joined", show_alert=True)
+
+        today = str(datetime.date.today())
+        min_turnover = float(event.get("min_turnover", 0.0) or 0.0)
+        if min_turnover > 0:
+            u = await get_or_create_user(uid, callback_query.from_user)
+            daily_wager = float(u.get("daily_coin_wagered", 0.0)) if u.get("last_wager_date") == today else 0.0
+            if daily_wager < min_turnover:
+                return await answer_cb(
+                    cb_id,
+                    f"Need {usd(min_turnover)} daily coin turnover! Current: {usd(daily_wager)}",
+                    show_alert=True,
+                )
+
         await answer_cb(cb_id, "Please open the Rain Web App via the Participate button!", show_alert=True)
         return
 
