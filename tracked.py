@@ -4717,6 +4717,32 @@ async def _post_pvp_match_card(
 
 
 @app.on_message(filters.command(["dice", "bowl", "basket", "bask", "football", "dart", "dices", "slot", "slots", "casino"]))
+async def _send_opp_selector(
+    chat_id: int,
+    uid: int,
+    game: str,
+    stake: float,
+    mode: str,
+    target: int,
+    rolls: int,
+    edit_message_id: int | None = None,
+    reply_to: int | None = None,
+):
+    opp_kb = kb(
+        [("PvB (Bot)", f"opp:{game}:{stake}:{mode}:{target}:bot", "primary", "🤖"),
+         ("PvP (Player)", f"opp:{game}:{stake}:{mode}:{target}:pvp", "success", "👤")],
+        [("Cancel", "del", "danger", "❌")]
+    )
+    txt = (
+        f"{game_pe(game)} <b>Choose your opponent</b>\n\n"
+        f"{pe('💰')} <b>Stake:</b> <code>{usd(stake)}</code> {pe('🪙')}\n"
+        f"{pe('⚙️')} <b>Mode:</b> {get_mode_label(mode)}\n"
+        f"{pe('🏆')} <b>First to:</b> {target} ({rolls} roll/round)"
+    )
+    if edit_message_id:
+        return await edit_msg(chat_id, edit_message_id, txt, markup=opp_kb, owner_id=uid)
+    return await send_msg(chat_id, txt, markup=opp_kb, owner_id=uid, reply_to=reply_to)
+
 async def games_cmd(client: Client, message: Message):
     if not await enforce_auto_verify(client, message):
         return
@@ -4766,7 +4792,7 @@ async def games_cmd(client: Client, message: Message):
             wins = max(1, min(3, int(m_fmt.group(2))))
             is_crazy = len(message.command) >= 4 and message.command[3].lower() in ("c", "crazy")
             mode = _mode_from_rolls_and_crazy(rolls, is_crazy)
-            await _post_pvp_match_card(chat_id, uid, game, stake, mode, wins, rolls)
+            await _send_opp_selector(chat_id, uid, game, stake, mode, wins, rolls, reply_to=message.id)
             return
 
     # Step 1: Select Mode (Normal / Crazy)
@@ -5936,11 +5962,12 @@ async def _process_callback_async(client: Client, callback_query: CallbackQuery)
         mode = _mode_from_rolls_and_crazy(rolls, bool(st.get("crazy")))
         await answer_cb(cb_id, show_alert=False)
         if msg:
-            await _post_pvp_match_card(
+            await _send_opp_selector(
                 msg.chat.id, uid, st["game"], st["stake"], mode, st["points"], rolls,
                 edit_message_id=msg.id
             )
         return
+
 
 
     # -------- CASINO MODE / TARGET / MATCH CALLBACKS --------
@@ -6040,9 +6067,28 @@ async def _process_callback_async(client: Client, callback_query: CallbackQuery)
                 }
                 matches[gid] = sess
                 user_match[uid] = gid
-                pvp_kb = kb([("Join", f"pvp_join:{gid}", "success", "🤝")], [("Cancel", f"pvp_cancel:{gid}", "danger", "❌")])
-                await edit_msg(msg.chat.id, msg.id, f"{game_pe(game)} <b>{mention(uid)} wants to play!</b>\n\n<b>Stake: {usd(stake)}</b> {pe('🪙')}\n<b>Mode: {get_mode_label(mode)}</b>\n<b>First to: {target}</b>", markup=pvp_kb, owner_id=uid)
+                g_name = PVP_GAMES_META.get(game, {}).get("name", game.title())
+                win_amt = round(stake * 1.92, 2)
+                pvp_kb = kb(
+                    [("Accept Match", f"pvp_join:{gid}", "success", "✅"),
+                     ("Cancel", f"pvp_cancel:{gid}", "danger", "❌")]
+                )
+                pvp_txt = (
+                    f"<blockquote>"
+                    f"{pe('🎯')} <b>New PvP Match!</b>\n"
+                    f"{game_pe(game)} <b>Game:</b> {g_name}\n"
+                    f"{pe('👤')} <b>Creator:</b> {mention(uid)}\n"
+                    f"{pe('💰')} <b>Bet:</b> <code>{usd(stake)}</code> | {pe('🏆')} <b>Win:</b> <code>{usd(win_amt)}</code>\n"
+                    f"{pe('⚙️')} <b>Mode:</b> {get_mode_label(mode)}\n"
+                    f"{pe('🎲')} <b>Format:</b> <b>{m.rolls_needed}</b> roll(s) | First to <b>{target}</b>"
+                    f"</blockquote>\n"
+                    f"Tap <b>Accept Match</b> below to play!"
+                )
+                sent = await edit_msg(msg.chat.id, msg.id, pvp_txt, markup=pvp_kb, owner_id=uid)
+                if sent and "message_id" in sent:
+                    sess["prompt_msg_id"] = sent["message_id"]
         return
+
 
     if data.startswith("pvp_cancel:"):
         gid = data.split(":")[1]
