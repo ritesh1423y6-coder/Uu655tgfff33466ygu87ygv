@@ -4679,7 +4679,6 @@ async def _post_pvp_match_card(
 
     busy.add(uid)
     m = Match(game, mode, target_wins, stake, (uid, 0))
-    m.rolls_needed = rolls
     sess = {
         "gid": gid, "type": "pvp", "chat_id": chat_id, "game": game,
         "stake": stake, "mode": mode, "target": target_wins, "match": m,
@@ -6082,7 +6081,7 @@ async def _process_callback_async(client: Client, callback_query: CallbackQuery)
         sess["gid_b"] = gid_b
         m = Match(sess["game"], sess["mode"], sess["target"], sess["stake"], (sess["ua"], uid))
         sess["match"] = m
-        m.rolls_needed = _rolls_from_mode(sess["mode"])
+        #m.rolls_needed = _rolls_from_mode(sess["mode"])
 
         sess["status"] = "playing"
         sess["turn_uid"] = sess["ua"]
