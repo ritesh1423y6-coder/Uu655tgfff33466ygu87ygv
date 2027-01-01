@@ -2201,19 +2201,13 @@ def calc_cashout(stake: float, p_score: int, b_score: int, target: int) -> float
 
 def turn_kb(sess: dict, show_bot_first: bool = False, is_round_start: bool = False):
     gid = sess["gid"]
-    emo = get_game_emo(sess["game"])
     m = sess["match"]
     rows = []
     if sess["type"] == "bot":
         cashout = calc_cashout(sess["stake"], m.score[0], m.score[1], sess["target"])
         if cashout > 0 and is_round_start and not sess["u_rolls"] and not sess["b_rolls"]:
             rows.append([(f"Cashout {usd(cashout)}", f"cashout:{gid}", "success", "🪙")])
-        rows.append([("Send an emoji", f"roll:{gid}:me", "primary", emo)])
-        if show_bot_first and sess.get("round_num", 1) == 1 and not sess["u_rolls"] and not sess["b_rolls"]:
-            rows.append([("Bot rolls first", f"roll:{gid}:bot", "primary", "🤖")])
-    else:
-        rows.append([("Send an emoji", f"roll:{gid}:pvp", "primary", emo)])
-    return kb(*rows)
+    return kb(*rows) if rows else None
 
 
 # ================= GIVEAWAY HELPERS =================
@@ -2857,13 +2851,13 @@ async def evaluate_round(sess: dict, reply_to_id: int = None):
         sess["turn_uid"] = ua
         sess["last_action"] = time.time()
         sess["rolling"] = False
-        sent = await send_msg(chat_id, f"<b>{p1_mention}, your turn!</b> {game_pe(game)}\n<i>Send {get_game_emo(game)} yourself or tap below:</i>", markup=turn_kb(sess, is_round_start=True), owner_id=ua, reply_to=reply_to_id)
+        sent = await send_msg(chat_id, f"<b>{p1_mention}, your turn!</b> {game_pe(game)}\n<i>Send {m.rolls_needed}x {get_game_emo(game)} yourself (auto-roll in 2 min):</i>", markup=turn_kb(sess, is_round_start=True), owner_id=ua, reply_to=reply_to_id)
         sess["prompt_msg_id"] = sent["message_id"] if sent else 0
     else:
         sess["turn_uid"] = ua
         sess["last_action"] = time.time()
         sess["rolling"] = False
-        sent = await send_msg(chat_id, f"{score_header}\n\n<b>{p1_mention}, your turn!</b> {game_pe(game)}\n<i>Send {get_game_emo(game)} yourself or tap below:</i>", markup=turn_kb(sess, is_round_start=True), owner_id=ua, reply_to=reply_to_id)
+        sent = await send_msg(chat_id, f"{score_header}\n\n<b>{p1_mention}, your turn!</b> {game_pe(game)}\n<i>Send {m.rolls_needed}x {get_game_emo(game)} yourself (auto-roll in 2 min):</i>", markup=turn_kb(sess, is_round_start=True), owner_id=ua, reply_to=reply_to_id)
         sess["prompt_msg_id"] = sent["message_id"] if sent else 0
 
 
@@ -2904,7 +2898,7 @@ async def handle_self_roll(sess: dict, uid: int, raw_val: int, reply_to_id: int 
                 sess["turn_uid"] = sess["ub"]
                 sent = await send_msg(
                     chat_id,
-                    f"<b>{mention(sess['ub'])}, your turn!</b> {game_pe(game)}\n<i>Send {get_game_emo(game)} yourself or tap below:</i>",
+                    f"<b>{mention(sess['ub'])}, your turn!</b> {game_pe(game)}\n<i>Send {m.rolls_needed}x {get_game_emo(game)} yourself (auto-roll in 2 min):</i>",
                     markup=turn_kb(sess, is_round_start=False),
                     owner_id=sess["ub"],
                     reply_to=reply_to_id
@@ -2967,7 +2961,7 @@ async def handle_roll_button(sess: dict, uid: int, order: str, reply_to_id: int 
                     sess["turn_uid"] = sess["ua"]
                     sess["last_action"] = time.time()
                     sess["rolling"] = False
-                    sent = await send_msg(chat_id, f"<b>{mention(sess['ua'])}, your turn!</b> {game_pe(game)}\n<i>Send {get_game_emo(game)} yourself or tap below:</i>", markup=turn_kb(sess, is_round_start=False), owner_id=sess["ua"], reply_to=reply_to_id)
+                    sent = await send_msg(chat_id, f"<b>{mention(sess['ua'])}, your turn!</b> {game_pe(game)}\n<i>Send {m.rolls_needed}x {get_game_emo(game)} yourself (auto-roll in 2 min):</i>", markup=turn_kb(sess, is_round_start=False), owner_id=sess["ua"], reply_to=reply_to_id)
                     sess["prompt_msg_id"] = sent["message_id"] if sent else 0
                 return
 
@@ -2998,7 +2992,7 @@ async def handle_roll_button(sess: dict, uid: int, order: str, reply_to_id: int 
                     sess["turn_uid"] = sess["ub"]
                     sess["last_action"] = time.time()
                     sess["rolling"] = False
-                    sent = await send_msg(chat_id, f"<b>{mention(sess['ub'])}, your turn!</b> {game_pe(game)}\n<i>Send {get_game_emo(game)} yourself or tap below:</i>", markup=turn_kb(sess, is_round_start=False), owner_id=sess["ub"], reply_to=reply_to_id)
+                    sent = await send_msg(chat_id, f"<b>{mention(sess['ub'])}, your turn!</b> {game_pe(game)}\n<i>Send {m.rolls_needed}x {get_game_emo(game)} yourself (auto-roll in 2 min):</i>", markup=turn_kb(sess, is_round_start=False), owner_id=sess["ub"], reply_to=reply_to_id)
                     sess["prompt_msg_id"] = sent["message_id"] if sent else 0
             elif uid == sess["ub"]:
                 rem = needed - len(sess["b_rolls"])
@@ -3292,13 +3286,13 @@ async def sweeper():
                         )
                         if sent and "message_id" in sent:
                             sess["prompt_msg_id"] = sent["message_id"]
-                    elif not sess.get("rolling") and now - sess.get("last_action", now) >= 180:
+                    elif not sess.get("rolling") and now - sess.get("last_action", now) >= 120:
                         turn_uid = sess.get("turn_uid") or sess["ua"]
                         order = "me" if sess["type"] == "bot" else "pvp"
                         sess["last_action"] = now
                         notice = await send_msg(
                             sess["chat_id"],
-                            f"{pe('⏳')} <b>3 minutes passed — auto-rolling for {mention(turn_uid)}!</b>"
+                            f"{pe('⏳')} <b>2 minutes passed — auto-rolling remaining dice(s) for {mention(turn_uid)}!</b>"
                         )
                         reply_id = notice["message_id"] if (notice and "message_id" in notice) else (sess.get("prompt_msg_id") or None)
                         asyncio.create_task(handle_roll_button(sess, turn_uid, order, reply_to_id=reply_id))
@@ -4634,15 +4628,103 @@ async def bj_cmd(client: Client, message: Message):
 
 
 # ================= CASINO GAMES COMMANDS (MAX 2 ACTIVE GAMES PER GROUP) =================
+# ================= SMUG-STYLE PVP SETUP HELPERS =================
+PVP_GAMES_META = {
+    "dice":     {"emo": "🎲", "name": "Dice"},
+    "bowl":     {"emo": "🎳", "name": "Bowling"},
+    "basket":   {"emo": "🏀", "name": "Basketball"},
+    "bask":     {"emo": "🏀", "name": "Basketball"},
+    "football": {"emo": "⚽", "name": "Football"},
+    "dart":     {"emo": "🎯", "name": "Darts"},
+    "slot":     {"emo": "🎰", "name": "Slots"},
+}
+PVP_PENDING_SETUPS: dict[str, dict] = {}
+
+
+def _mode_from_rolls_and_crazy(rolls: int, crazy: bool) -> str:
+    if rolls >= 3:
+        return "triple_crazy" if crazy else "triple"
+    if rolls == 2:
+        return "double_crazy" if crazy else "double"
+    return "crazy" if crazy else "normal"
+
+
+def _rolls_from_mode(mode: str) -> int:
+    if mode in ("triple", "triple_crazy"):
+        return 3
+    if mode in ("double", "double_crazy"):
+        return 2
+    return 1
+
+
+async def _post_pvp_match_card(
+    chat_id: int,
+    uid: int,
+    game: str,
+    stake: float,
+    mode: str,
+    target_wins: int,
+    rolls: int,
+    edit_message_id: int | None = None,
+):
+    if uid in busy or uid in user_match or uid in bj_sessions:
+        txt = f"{pe('⚠️')} <b>Finish your active game first!</b>"
+        return await (edit_msg(chat_id, edit_message_id, txt) if edit_message_id else send_msg(chat_id, txt))
+
+    try:
+        gid = await db_open_game(uid, game, mode, stake, opponent=-1)
+    except Exception as e:
+        txt = f"{pe('❌')} <b>{html.escape(str(e))}</b>"
+        return await (edit_msg(chat_id, edit_message_id, txt) if edit_message_id else send_msg(chat_id, txt))
+
+    busy.add(uid)
+    m = Match(game, mode, target_wins, stake, (uid, 0))
+    m.rolls_needed = rolls
+    sess = {
+        "gid": gid, "type": "pvp", "chat_id": chat_id, "game": game,
+        "stake": stake, "mode": mode, "target": target_wins, "match": m,
+        "ua": uid, "ub": 0, "u_rolls": [], "b_rolls": [],
+        "turn_uid": uid, "round_num": 1, "status": "waiting",
+        "rolling": False, "last_action": time.time(), "created_at": time.time(),
+        "lock": asyncio.Lock(), "prompt_msg_id": 0,
+    }
+    matches[gid] = sess
+    user_match[uid] = gid
+
+    g_meta = PVP_GAMES_META.get(game, {"emo": "🎲", "name": game.title()})
+    win_amt = round(stake * 1.92, 2)
+    text = (
+        f"<blockquote>"
+        f"{pe('🎯')} <b>New PvP Match!</b>\n"
+        f"{game_pe(game)} <b>Game:</b> {g_meta['name']}\n"
+        f"{pe('👤')} <b>Creator:</b> {mention(uid)}\n"
+        f"{pe('💰')} <b>Bet:</b> <code>{usd(stake)}</code> | {pe('🏆')} <b>Win:</b> <code>{usd(win_amt)}</code>\n"
+        f"{pe('⚙️')} <b>Mode:</b> {get_mode_label(mode)}\n"
+        f"{pe('🎲')} <b>Format:</b> <b>{rolls}</b> roll(s) | First to <b>{target_wins}</b>"
+        f"</blockquote>\n"
+        f"Tap <b>Accept Match</b> below to play!"
+    )
+    pvp_kb = kb(
+        [("Accept Match", f"pvp_join:{gid}", "success", "✅"),
+         ("Cancel", f"pvp_cancel:{gid}", "danger", "❌")]
+    )
+    if edit_message_id:
+        res = await edit_msg(chat_id, edit_message_id, text, markup=pvp_kb, owner_id=uid)
+    else:
+        res = await send_msg(chat_id, text, markup=pvp_kb, owner_id=uid)
+    if res and "message_id" in res:
+        sess["prompt_msg_id"] = res["message_id"]
+    return res
+
+
 @app.on_message(filters.command(["dice", "bowl", "basket", "bask", "football", "dart", "dices", "slot", "slots", "casino"]))
 async def games_cmd(client: Client, message: Message):
     if not await enforce_auto_verify(client, message):
         return
     uid = message.from_user.id
     chat_id = message.chat.id
-    is_private = (message.chat.type == enums.ChatType.PRIVATE)
-    if is_private:
-        return await send_msg(chat_id, f"{pe('⚠️')} <b>{mention(uid)}, PvP Games can only be played in our official Group Chat!</b>\n\n<b>Join the group and start playing!</b>", reply_to=message.id)
+    if message.chat.type == enums.ChatType.PRIVATE:
+        return await send_msg(chat_id, f"{pe('⚠️')} <b>{mention(uid)}, PvP Games can only be played in our official Group Chat!</b>", reply_to=message.id)
 
     if not await is_admin(uid) and not await is_group_authorized(chat_id):
         return
@@ -4658,21 +4740,52 @@ async def games_cmd(client: Client, message: Message):
     min_bet = float(conf.get("min_bet", 1.0))
     user = await get_or_create_user(uid, message.from_user)
     bal = float(user.get("coin_balance", 0.0))
-    args = " ".join(message.command[1:]).strip()
-    if not args:
-        return await send_msg(chat_id, f"<b>Usage: /{message.command[0]} 1.50 (minimum {usd(min_bet)})</b>", reply_to=message.id)
-    stake = parse_bet(args, bal)
-    if stake == -1.0:
-        return await send_msg(chat_id, f"<b>Usage: /{message.command[0]} 1.50 (minimum {usd(min_bet)})</b>", reply_to=message.id)
-    if stake < min_bet:
+
+    raw_cmd = message.command[0].lower()
+    game = {"dices": "dice", "slots": "slot", "casino": "slot", "bask": "basket"}.get(raw_cmd, raw_cmd)
+
+    if len(message.command) < 2:
+        return await send_msg(
+            chat_id,
+            f"{game_pe(game)} <b>Usage:</b>\n"
+            f"• <code>/{raw_cmd} 50</code> (Mode → Points → Rolls)\n"
+            f"• <code>/{raw_cmd} 50 2d3w c</code> (Crazy, 2 rolls, first to 3)",
+            reply_to=message.id,
+        )
+
+    stake = parse_bet(message.command[1], bal)
+    if stake == -1.0 or stake < min_bet:
         return await send_msg(chat_id, f"{pe('⚠️')} <b>Minimum bet is {usd(min_bet)}</b>", reply_to=message.id)
     if bal < stake:
         return await send_msg(chat_id, f"{pe('⚠️')} <b>Not enough coins to play</b>\n\n{pe('💼')} <b>Current coin balance: {usd(bal)}</b> {pe('🪙')}", owner_id=uid, reply_to=message.id)
-    game_map = {"dices": "dice", "slots": "slot", "casino": "slot", "bask": "basket"}
-    raw_game = message.command[0].lower()
-    game = game_map.get(raw_game, raw_game)
-    await send_msg(chat_id, mode_screen_text(game), markup=mode_screen_kb(game, stake), owner_id=uid, reply_to=message.id)
 
+    # Shortcut format: /dice 50 2d3w [c]
+    if len(message.command) >= 3:
+        m_fmt = re.fullmatch(r"(\d+)d(\d+)w", message.command[2].lower())
+        if m_fmt:
+            rolls = max(1, min(3, int(m_fmt.group(1))))
+            wins = max(1, min(3, int(m_fmt.group(2))))
+            is_crazy = len(message.command) >= 4 and message.command[3].lower() in ("c", "crazy")
+            mode = _mode_from_rolls_and_crazy(rolls, is_crazy)
+            await _post_pvp_match_card(chat_id, uid, game, stake, mode, wins, rolls)
+            return
+
+    # Step 1: Select Mode (Normal / Crazy)
+    sid = f"pvp_{uid}_{int(time.time() * 1000)}"
+    PVP_PENDING_SETUPS[sid] = {"uid": uid, "chat_id": chat_id, "game": game, "stake": stake}
+    mode_kb = kb(
+        [("Normal", f"pvp_smode:{sid}:normal", "primary", "🎲"),
+         ("Crazy", f"pvp_smode:{sid}:crazy", "danger", "💀")],
+        [("Cancel", "del", "danger", "❌")],
+    )
+    await send_msg(
+        chat_id,
+        f"{game_pe(game)} <b>{PVP_GAMES_META[game]['name']} — Select Mode</b>\n"
+        f"{pe('💰')} <b>Bet:</b> <code>{usd(stake)}</code>",
+        markup=mode_kb,
+        owner_id=uid,
+        reply_to=message.id,
+    )
 
 # ================= RAIN & DRAW ADMIN COMMANDS =================
 @app.on_message(filters.command("rain"))
@@ -5097,6 +5210,26 @@ async def join_request_handler(client: Client, request: ChatJoinRequest):
     except Exception:
         pass
 
+@app.on_message(filters.group & filters.dice)
+async def self_roll_dice_handler(client: Client, message: Message):
+    if not message.from_user or message.from_user.is_bot:
+        return
+    if message.forward_date or message.forward_from:
+        return
+
+    uid = message.from_user.id
+    chat_id = message.chat.id
+    gid = user_match.get(uid)
+    if not gid:
+        return
+
+    sess = matches.get(gid)
+    if not sess or sess.get("status") != "playing" or sess.get("chat_id") != chat_id:
+        return
+
+    if uid == sess.get("turn_uid") and message.dice.emoji == get_game_emo(sess["game"]):
+        asyncio.create_task(handle_self_roll(sess, uid, int(message.dice.value), reply_to_id=message.id))
+
 
 @app.on_message(filters.group & ~filters.dice)
 async def group_activity_handler(client: Client, message: Message):
@@ -5123,10 +5256,10 @@ async def group_activity_handler(client: Client, message: Message):
                 f"{pe('⚠️')} <b>{mention(uid, message.from_user.first_name)}, other casino/channel tags in your name are not allowed!</b>\n"
             )
             if warn_msg and "message_id" in warn_msg:
-                asyncio.create_task(_delete_after_delay(chat_id, warn_msg["message_id"], 60))
+                asyncio.create_task(del_msg_later(chat_id, warn_msg["message_id"], 60))
             return
 
-    if message.text:
+    if message.text and not is_adm:
         t_low = message.text.lower()
         if any(p in t_low for p in BANNED_PROMOS):
             try:
@@ -5137,35 +5270,12 @@ async def group_activity_handler(client: Client, message: Message):
 
     await get_or_create_user(uid, message.from_user)
     today = str(datetime.date.today())
-    res = await activity_db.update_one(
+    await activity_db.update_one(
         {"user_id": uid, "group_id": chat_id, "date": today},
         {"$inc": {"message_count": 1}},
         upsert=True
     )
-    if res.matched_count == 0 and res.upserted_id is None:
-        print(f"[activity_db warn] chat={chat_id} uid={uid} not updated")
     asyncio.create_task(process_duo_message_activity(uid, message.from_user))
-
-
-    # 2) Self-Roll detection for active games
-    if message.dice and uid in user_match:
-        gid = user_match.get(uid)
-        sess = matches.get(gid) if gid else None
-        if sess and sess.get("status") == "playing" and sess.get("chat_id") == chat_id:
-            if uid == sess.get("turn_uid") and message.dice.emoji == get_game_emo(sess["game"]):
-                if not message.forward_date and not message.forward_from:
-                    asyncio.create_task(handle_self_roll(sess, uid, int(message.dice.value), reply_to_id=message.id))
-                    return
-
-    # 3) Anti-promo text filter
-    if message.text and not is_adm:
-        t_low = message.text.lower()
-        if any(p in t_low for p in BANNED_PROMOS):
-            try:
-                await message.delete()
-            except Exception:
-                pass
-            return
 
     await get_or_create_user(uid, message.from_user)
     today = str(datetime.date.today())
@@ -5771,6 +5881,69 @@ async def _process_callback_async(client: Client, callback_query: CallbackQuery)
             await finish_bj_game(uid, msg.chat.id, msg.id, sess, "cashout", 0.0, fixed_payout=cashout_val)
         return
 
+    # -------- SMUG-STYLE PVP SETUP CALLBACKS --------
+    if data.startswith("pvp_smode:"):
+        _, sid, m_kind = data.split(":")
+        st = PVP_PENDING_SETUPS.get(sid)
+        if not st or st["uid"] != uid:
+            return await answer_cb(cb_id, "This game is not yours!", show_alert=True)
+        st["crazy"] = (m_kind == "crazy")
+        await answer_cb(cb_id, show_alert=False)
+        pts_kb = kb(
+            [("First to 1", f"pvp_spts:{sid}:1", "primary", "1️⃣"),
+             ("First to 2", f"pvp_spts:{sid}:2", "primary", "2️⃣"),
+             ("First to 3", f"pvp_spts:{sid}:3", "success", "🏆")],
+            [("Cancel", "del", "danger", "❌")]
+        )
+        if msg:
+            await edit_msg(
+                msg.chat.id, msg.id,
+                f"{game_pe(st['game'])} <b>Select Points to Win</b>\n\n"
+                f"{pe('💰')} <b>Stake:</b> <code>{usd(st['stake'])}</code> | "
+                f"{pe('⚙️')} <b>Mode:</b> {'Crazy' if st['crazy'] else 'Normal'}",
+                markup=pts_kb, owner_id=uid
+            )
+        return
+
+    if data.startswith("pvp_spts:"):
+        _, sid, pts_s = data.split(":")
+        st = PVP_PENDING_SETUPS.get(sid)
+        if not st or st["uid"] != uid:
+            return await answer_cb(cb_id, "This game is not yours!", show_alert=True)
+        st["points"] = int(pts_s)
+        await answer_cb(cb_id, show_alert=False)
+        rolls_kb = kb(
+            [("1 Roll", f"pvp_srolls:{sid}:1", "primary", "🎲"),
+             ("2 Rolls", f"pvp_srolls:{sid}:2", "primary", "🎲"),
+             ("3 Rolls", f"pvp_srolls:{sid}:3", "success", "🎲")],
+            [("Cancel", "del", "danger", "❌")]
+        )
+        if msg:
+            await edit_msg(
+                msg.chat.id, msg.id,
+                f"{game_pe(st['game'])} <b>Select Rolls per Round</b>\n\n"
+                f"{pe('💰')} <b>Stake:</b> <code>{usd(st['stake'])}</code> | "
+                f"{pe('🏆')} <b>Target:</b> First to <b>{st['points']}</b>",
+                markup=rolls_kb, owner_id=uid
+            )
+        return
+
+    if data.startswith("pvp_srolls:"):
+        _, sid, rolls_s = data.split(":")
+        st = PVP_PENDING_SETUPS.pop(sid, None)
+        if not st or st["uid"] != uid:
+            return await answer_cb(cb_id, "This game is not yours!", show_alert=True)
+        rolls = int(rolls_s)
+        mode = _mode_from_rolls_and_crazy(rolls, bool(st.get("crazy")))
+        await answer_cb(cb_id, show_alert=False)
+        if msg:
+            await _post_pvp_match_card(
+                msg.chat.id, uid, st["game"], st["stake"], mode, st["points"], rolls,
+                edit_message_id=msg.id
+            )
+        return
+
+
     # -------- CASINO MODE / TARGET / MATCH CALLBACKS --------
     if data.startswith("mode:"):
         parts = data.split(":")
@@ -5851,7 +6024,7 @@ async def _process_callback_async(client: Client, callback_query: CallbackQuery)
                 user_match[uid] = gid
                 sent = await edit_msg(
                     msg.chat.id, msg.id,
-                    f"<b>{mention(uid)}, your turn!</b> {game_pe(game)}\n<i>Send {get_game_emo(game)} yourself or tap below:</i>",
+                    f"<b>{mention(uid)}, your turn!</b> {game_pe(game)}\n<i>Send {m.rolls_needed}x {get_game_emo(game)} yourself (auto-roll in 2 min):</i>",
                     markup=turn_kb(sess, show_bot_first=True, is_round_start=True), owner_id=uid
                 )
                 if sent and "message_id" in sent:
@@ -5907,7 +6080,10 @@ async def _process_callback_async(client: Client, callback_query: CallbackQuery)
         busy.add(uid)
         sess["ub"] = uid
         sess["gid_b"] = gid_b
-        sess["match"] = Match(sess["game"], sess["mode"], sess["target"], sess["stake"], (sess["ua"], uid))
+        m = Match(sess["game"], sess["mode"], sess["target"], sess["stake"], (sess["ua"], uid))
+        sess["match"] = m
+        m.rolls_needed = _rolls_from_mode(sess["mode"])
+
         sess["status"] = "playing"
         sess["turn_uid"] = sess["ua"]
         sess["last_action"] = time.time()
@@ -5915,12 +6091,13 @@ async def _process_callback_async(client: Client, callback_query: CallbackQuery)
         if msg:
             sent = await edit_msg(
                 msg.chat.id, msg.id,
-                f"{pe('⚔️')} <b>{mention(sess['ua'])} vs {mention(uid)}!</b>\n\n<b>{mention(sess['ua'])}, your turn!</b> {game_pe(sess['game'])}\n<i>Send {get_game_emo(sess['game'])} yourself or tap below:</i>",
+                f"{pe('⚔️')} <b>{mention(sess['ua'])} vs {mention(uid)}!</b>\n\n<b>{mention(sess['ua'])}, your turn!</b> {game_pe(sess['game'])}\n<i>Send {m.rolls_needed}x {get_game_emo(sess['game'])} yourself (auto-roll in 2 min):</i>",
                 markup=turn_kb(sess, is_round_start=True), owner_id=sess["ua"]
             )
             if sent and "message_id" in sent:
                 sess["prompt_msg_id"] = sent["message_id"]
         return
+
 
     if data.startswith("roll:"):
         parts = data.split(":")
@@ -7816,30 +7993,6 @@ async def start_web_server():
     site = web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
     print(f"🌐 Web server running on 0.0.0.0:{port}")
-
-
-async def start_web_server():
-    port = int(os.environ.get("PORT", 8080))
-    web_app = web.Application()
-    web_app.router.add_get("/", lambda r: web.Response(text="OK"))
-    web_app.router.add_get("/verify-app", _verify_app_page)
-    web_app.router.add_post("/api/verify-auto", _api_verify_auto)
-    web_app.router.add_get("/rain-app", _rain_app_page)
-    web_app.router.add_get("/api/rain/status", _api_rain_status)
-    web_app.router.add_post("/api/rain/join", _api_rain_join)
-    web_app.router.add_get("/plinko-app", _plinko_app_page)
-    web_app.router.add_get("/mines-app", _mines_app_page)
-    web_app.router.add_get("/api/webapp/balance", _api_webapp_balance)
-    web_app.router.add_post("/api/webapp/plinko/play", _api_webapp_plinko_play)
-    web_app.router.add_post("/api/webapp/mines/start", _api_webapp_mines_start)
-    web_app.router.add_post("/api/webapp/mines/pick", _api_webapp_mines_pick)
-    web_app.router.add_post("/api/webapp/mines/cashout", _api_webapp_mines_cashout)
-    runner = web.AppRunner(web_app)
-    await runner.setup()
-    site = web.TCPSite(runner, "0.0.0.0", port)
-    await site.start()
-    print(f"🌐 Web server running on 0.0.0.0:{port}")
-
 
 async def main():
     await get_session()
