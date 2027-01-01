@@ -4715,8 +4715,6 @@ async def _post_pvp_match_card(
         sess["prompt_msg_id"] = res["message_id"]
     return res
 
-
-@app.on_message(filters.command(["dice", "bowl", "basket", "bask", "football", "dart", "dices", "slot", "slots", "casino"]))
 async def _send_opp_selector(
     chat_id: int,
     uid: int,
@@ -4743,6 +4741,7 @@ async def _send_opp_selector(
         return await edit_msg(chat_id, edit_message_id, txt, markup=opp_kb, owner_id=uid)
     return await send_msg(chat_id, txt, markup=opp_kb, owner_id=uid, reply_to=reply_to)
 
+@app.on_message(filters.command(["dice", "bowl", "basket", "bask", "football", "dart", "dices", "slot", "slots", "casino"]))
 async def games_cmd(client: Client, message: Message):
     if not await enforce_auto_verify(client, message):
         return
